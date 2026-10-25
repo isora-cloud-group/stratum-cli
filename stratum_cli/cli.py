@@ -34,9 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stratum",
         description=t("cli_desc"),
-        epilog=t("cli_epilog")
+        epilog=t("cli_epilog"),
+        formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("-v", "--version", action="version", version=f"Stratum CLI v{__version__}")
+    parser.add_argument("-v", "--version", action="version", version=f"Stratum CLI v{__version__} | Autora: Sandra Gabriela Puerto Torres")
     parser.add_argument(
         "-l", "--lang",
         choices=["en", "es"],

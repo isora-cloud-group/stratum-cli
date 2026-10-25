@@ -133,4 +133,4 @@ def show_platform_status():
         status_icon = "[+]" if health in ("healthy", "running") else "[-]"
         print(f"{role:<30} | {container:<34} | {status_icon} {health:<8}")
 
-    print("=" * 80)
+    print(t("platform_footer"))
