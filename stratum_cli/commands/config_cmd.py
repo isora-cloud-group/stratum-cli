@@ -61,7 +61,7 @@ def show_configuration():
     print(f"  {t('cfg_core_valid'):<24} : {'[+] Valid' if valid_root else '[-] Invalid (missing dmz/ or database/)'}")
     print(f"  {t('cfg_backup_dir'):<24} : {backup_dir}")
     print(f"  {t('cfg_lang'):<24} : {get_language()} (saved default: {config.get('default_lang', 'not set')})")
-    print("=" * 80)
+    print(t("platform_footer"))
 
 
 def set_configuration_key(key: str, value: str):

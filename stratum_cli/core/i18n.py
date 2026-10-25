@@ -25,7 +25,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "en": {
         # General & CLI
         "cli_desc": "Stratum CLI - Autonomous Multi-Tenant Persistence & Lifecycle Orchestrator",
-        "cli_epilog": "Engineered by Sandra Gabriela Puerto Torres / Isora Cloud Group — https://stratum.isora.com.co",
+        "cli_epilog": "----------------------------------------------------------------------------\n  Stratum Sovereign Architecture | Isolation by Design\n  Architect: Sandra Gabriela Puerto Torres\n  https://stratum.isora.com.co | https://sandrapuerto.com\n----------------------------------------------------------------------------",
+        "platform_footer": "----------------------------------------------------------------------------\n  Stratum Sovereign Architecture | Isolation by Design\n  Architect: Sandra Gabriela Puerto Torres\n  https://stratum.isora.com.co | https://sandrapuerto.com\n----------------------------------------------------------------------------",
         "lang_help": "Override CLI language (en, es)",
         "arg_core_path": "Override path to Stratum-Core repository root",
         
@@ -142,7 +143,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "es": {
         # General & CLI
         "cli_desc": "Stratum CLI - Orquestador de Persistencia y Ciclo de Vida Multi-Inquilino",
-        "cli_epilog": "Diseñado por Sandra Gabriela Puerto Torres / Isora Cloud Group — https://stratum.isora.com.co",
+        "cli_epilog": "----------------------------------------------------------------------------\n  Arquitectura Soberana Stratum | Aislamiento por Diseño\n  Autora: Sandra Gabriela Puerto Torres\n  https://stratum.isora.com.co | https://sandrapuerto.com\n----------------------------------------------------------------------------",
+        "platform_footer": "----------------------------------------------------------------------------\n  Arquitectura Soberana Stratum | Aislamiento por Diseño\n  Autora: Sandra Gabriela Puerto Torres\n  https://stratum.isora.com.co | https://sandrapuerto.com\n----------------------------------------------------------------------------",
         "lang_help": "Cambiar idioma de la terminal (en, es)",
         "arg_core_path": "Sobrescribir ruta al repositorio Stratum-Core",
         

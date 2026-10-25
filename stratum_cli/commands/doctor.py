@@ -173,4 +173,4 @@ def run_diagnostics():
 
     print("-" * 80)
     print(t("doc_summary", passed=checks_passed, total=total_checks))
-    print("=" * 80)
+    print(t("platform_footer"))
