@@ -4,19 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stratum-cli"
-version = "1.0.0"
+version = "2.0.0"
 description = "Autonomous Multi-Tenant CLI and Lifecycle Orchestrator for Stratum-Core"
 readme = "README.md"
 authors = [
     { name = "Sandra Gabriela Puerto Torres / Isora Cloud Group", email = "contact@isora.com.co" }
 ]
-license = { text = "FSL-1.1-Apache-2.0" }
+license = { text = "Apache-2.0" }
 keywords = ["stratum", "docker", "multi-tenant", "zero-trust", "devops", "orchestration", "database-provisioner"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: System Administrators",
     "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
@@ -34,6 +35,6 @@ stratum = "stratum_cli.cli:main"
 
 [project.urls]
 Homepage = "https://stratum.isora.com.co"
-Repository = "https://github.com/sandrapuerto/stratum-cli"
-Issues = "https://github.com/sandrapuerto/stratum-cli/issues"
-Documentation = "https://github.com/sandrapuerto/stratum-cli#readme"
+Repository = "https://github.com/sandra-puerto/stratum-cli"
+Issues = "https://github.com/sandra-puerto/stratum-cli/issues"
+Documentation = "https://github.com/sandra-puerto/stratum-cli#readme"

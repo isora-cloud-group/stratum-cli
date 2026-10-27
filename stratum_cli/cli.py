@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     create_parser.add_argument(
         "-e", "--engine",
         default="mongo",
-        choices=["mongo", "mongodb", "postgres", "postgresql", "redis"],
+        choices=["mongo", "mongodb", "postgres", "postgresql"],
         help=t("arg_engine")
     )
     create_parser.add_argument("-p", "--password", help=t("arg_password"))

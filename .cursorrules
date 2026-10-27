@@ -1,0 +1,15 @@
+# .cursorrules — Stratum-CLI Rules for AI and IDE
+
+# 1. Dependency Invariants
+- NEVER import third-party libraries in `stratum_cli/` runtime modules. Keep runtime dependencies to 0.
+- All code must execute cleanly under standard Python 3.10+.
+- Run unit tests with `python -m unittest discover -s tests`.
+
+# 2. Security Standards
+- Always validate inputs through `stratum_cli.core.validators`.
+- Never execute shell strings: `shell=True` is prohibited in `subprocess` calls.
+- Enforce the database naming contract: `[org]_[service]`.
+
+# 3. Metadata & Licensing
+- License: Apache License, Version 2.0 (Apache-2.0).
+- Author: Sandra Gabriela Puerto Torres / Isora Cloud Group.
