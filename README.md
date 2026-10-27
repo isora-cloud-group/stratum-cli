@@ -1,9 +1,9 @@
 # Stratum-CLI
 
-[![CLI Version](https://img.shields.io/badge/CLI-v1.0.0-6366f1?style=for-the-badge&logo=gnubash&logoColor=white)](https://github.com/sandra-puerto/stratum-cli)
+[![CLI Version](https://img.shields.io/badge/CLI-v2.0.0-6366f1?style=for-the-badge&logo=gnubash&logoColor=white)](#3-installation)
 [![Platform](https://img.shields.io/badge/Platform-Stratum%20Core-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
 [![Architect](https://img.shields.io/badge/Architect-Sandra%20Puerto-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://sandrapuerto.com)
-[![License](https://img.shields.io/badge/License-FSL--1.1--Apache--2.0-10b981?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache--2.0-10b981?style=for-the-badge)](LICENSE)
 
 > **«Aislamiento por diseño, no por disciplina»** — *(“Isolation by design, not by discipline”)*  
 >  
@@ -293,7 +293,8 @@ stratum doctor
 
 ## 7. Architectural Credits, Ownership & Upward Model
 
-**Stratum-CLI** was architected and implemented by **Sandra Gabriela Puerto Torres** and is the intellectual property of the author and all her associated brands (including **Isora Cloud Group**).
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Engineering & Synthesis:** AI-Augmented Engineering (Google Gemini, DeepSeek, Claude)
 
 ### Upward-Only Architectural Dependency Model
 As the administrative control plane, `stratum-cli` manages multi-tier infrastructure by strictly respecting the upward dependency chain:
@@ -313,7 +314,7 @@ As the administrative control plane, `stratum-cli` manages multi-tier infrastruc
 
 ## 8. License
 
-This project is licensed under the **Functional Source License, Version 1.1, Apache 2.0 Change License (FSL-1.1-Apache-2.0)**. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the **Apache License, Version 2.0 (Apache-2.0)**. See the [LICENSE](LICENSE) file for details.
 
 ---
 

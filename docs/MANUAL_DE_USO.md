@@ -51,7 +51,7 @@ Clona el repositorio en cualquier ubicación de tu preferencia (ej. `/opt/stratu
 
 ```bash
 # 1. Clonar el repositorio
-git clone https://github.com/sandrapuerto/stratum-cli.git /opt/stratum-cli
+git clone https://github.com/sandra-puerto/stratum-cli.git /opt/stratum-cli
 cd /opt/stratum-cli
 
 # 2. Ejecutar el instalador

@@ -19,7 +19,7 @@ Every feature or pull request must adhere to the following principles:
 
 ```bash
 # Clone the repository
-git clone https://github.com/sandrapuerto/stratum-cli.git
+git clone https://github.com/sandra-puerto/stratum-cli.git
 cd stratum-cli
 
 # Install in editable mode
