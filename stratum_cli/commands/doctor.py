@@ -128,7 +128,7 @@ def run_diagnostics():
     # Proactively discover sibling organization island and workload .env files
     if root and root.parent.exists():
         for sibling in root.parent.iterdir():
-            if sibling.is_dir() and (sibling.name.startswith("stratum-org") or sibling.name.endswith("-stratum")):
+            if sibling.is_dir() and (sibling.name.startswith("stratum-") or sibling.name.endswith("-stratum")):
                 candidate = sibling / ".env"
                 if candidate.exists() and candidate not in env_paths:
                     env_paths.append(candidate)
