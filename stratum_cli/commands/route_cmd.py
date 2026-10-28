@@ -61,6 +61,7 @@ def _generate_nginx_vhost_config(
     clean_org_upper = org.strip().upper()
     clean_service = service.strip().lower()
     var_safe_service = re.sub(r"[^a-zA-Z0-9_]", "_", clean_service)
+    safe_max_body = max_body if re.match(r"^[0-9]+[kKmMgG]?$", str(max_body).strip()) else "100M"
     
     timeout_val = "3600s" if websocket else "60s"
     ws_block = ""
@@ -88,7 +89,7 @@ server {{
     set $upstream_{var_safe_service} "{target}";
 
     # Request Buffer & Upload Limits
-    client_max_body_size {max_body};
+    client_max_body_size {safe_max_body};
 
     # Reverse Proxy Forwarding
     location / {{

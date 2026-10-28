@@ -301,6 +301,11 @@ def _generate_single_secret_from_digest(
     seq_hasher.update(sequence_id.to_bytes(4, "big"))
     seq_digest = seq_hasher.digest()
 
+    req_lower = any(c.islower() for c in target_alphabet)
+    req_upper = any(c.isupper() for c in target_alphabet)
+    req_digit = any(c.isdigit() for c in target_alphabet)
+    req_special = any(c in "-_" for c in target_alphabet)
+
     while True:
         candidate_chars: List[str] = []
         os_bytes = os.urandom(length * 2)
@@ -313,10 +318,10 @@ def _generate_single_secret_from_digest(
 
         secret = "".join(candidate_chars)
 
-        if (any(c.islower() for c in secret)
-                and any(c.isupper() for c in secret)
-                and any(c.isdigit() for c in secret)
-                and any(c in "-_" for c in secret)):
+        if ((not req_lower or any(c.islower() for c in secret))
+                and (not req_upper or any(c.isupper() for c in secret))
+                and (not req_digit or any(c.isdigit() for c in secret))
+                and (not req_special or any(c in "-_" for c in secret))):
             return secret
 
 
