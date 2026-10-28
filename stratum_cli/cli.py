@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=t("cli_epilog"),
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("-v", "--version", action="version", version=f"Stratum CLI v{__version__} | Isora Cloud Group · Arquitecta: Sandra Gabriela Puerto Torres · Powered by: Antigravity AI")
+    parser.add_argument("-v", "--version", action="version", version=f"Stratum CLI v{__version__} | Distributed by Isora Cloud Group · Copyright & Architecture: Sandra Gabriela Puerto Torres (SGPT) · Powered by: Google Antigravity AI")
     parser.add_argument(
         "-l", "--lang",
         choices=["en", "es"],

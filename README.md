@@ -4,11 +4,13 @@
 ## Stratum-CLI
 ### Command-Line Orchestrator for Stratum Sovereign Multi-Tenant Architecture
 
-[![Organization: Isora Cloud Group](https://img.shields.io/badge/Organization-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://isora.com.co)
-[![Architect: Sandra Puerto](https://img.shields.io/badge/Architect-Sandra%20Puerto-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://sandrapuerto.com)
-[![Powered By: Antigravity AI](https://img.shields.io/badge/Powered%20By-Google%20Antigravity%20AI-6366f1?style=for-the-badge&logo=google&logoColor=white)](#)
+[![Commercial Brand & Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://isora.com.co)
+[![Copyright & Architecture](https://img.shields.io/badge/Copyright%20%26%20Architect-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
+[![GitHub](https://img.shields.io/badge/GitHub-@sandra--puerto-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sandra-puerto)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
+[![Code Implementation](https://img.shields.io/badge/Powered%20By-Google%20Antigravity%20AI-6366f1?style=for-the-badge&logo=google&logoColor=white)](#)
 [![CLI Version](https://img.shields.io/badge/CLI-v2.0.0-6366f1?style=for-the-badge&logo=gnubash&logoColor=white)](#3-installation)
-[![Platform](https://img.shields.io/badge/Platform-Stratum%20Core-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
+[![Platform](https://img.shields.io/badge/Platform-Stratum%20Core-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
 [![License](https://img.shields.io/badge/License-Apache--2.0-10b981?style=for-the-badge)](LICENSE)
 
 *«Aislamiento por diseño, no por disciplina»*
@@ -304,8 +306,12 @@ stratum doctor
 
 ## 7. Architectural Credits, Ownership & Upward Model
 
-* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres / Isora Cloud Group
-* **Engineering & Synthesis:** AI-Augmented Engineering (Google Gemini, DeepSeek, Claude)
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT)
+* **Commercial Brand & Distributor:** Isora Cloud Group
+* **Profiles & Social:** [GitHub: @sandra-puerto](https://github.com/sandra-puerto) · [LinkedIn: Sandra Gabriela Puerto Torres](https://www.linkedin.com/in/sandra-puerto/) · [sandrapuerto.com](https://sandrapuerto.com)
+* **AI Implementation & Engineering:**
+  * **Google Antigravity AI:** Autonomous CLI engineering, test suite, and dynamic configuration architecture.
+  * **DeepSeek:** Initial foundational command structure and v1 prototype engineering.
 
 ### Upward-Only Architectural Dependency Model
 As the administrative control plane, `stratum-cli` manages multi-tier infrastructure by strictly respecting the upward dependency chain:
