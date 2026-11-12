@@ -6,7 +6,7 @@
 - Run unit tests with `python -m unittest discover -s tests`.
 
 # 2. Security Standards
-- Always validate inputs through `stratum_cli.core.validators`.
+- Always validate inputs through `stratum_cli.core.config` (`validate_tenant_identifier`, `validate_domain`, `validate_target`).
 - Never execute shell strings: `shell=True` is prohibited in `subprocess` calls.
 - Enforce the database naming contract: `[org]_[service]`.
 

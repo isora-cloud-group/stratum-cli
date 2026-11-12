@@ -18,6 +18,7 @@ This guarantees that the input is parsed purely as a data primitive, never as ex
 
 import datetime
 import json
+import os
 import subprocess
 import urllib.parse
 from pathlib import Path
@@ -138,7 +139,7 @@ MONGO_URL={uri}"""
         base_dir = output_dir.resolve()
         tenant_dir = (base_dir / org.lower()).resolve()
 
-        if not str(tenant_dir).startswith(str(base_dir)):
+        if os.path.commonpath([str(base_dir), str(tenant_dir)]) != str(base_dir):
             raise ProvisioningError(f"Path traversal detected in backup target directory: {tenant_dir}")
 
         tenant_dir.mkdir(parents=True, exist_ok=True)

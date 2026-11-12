@@ -78,10 +78,11 @@ def build_parser() -> argparse.ArgumentParser:
     route_parser = subparsers.add_parser("route", help=t("cmd_route"))
     route_sub = route_parser.add_subparsers(dest="route_command")
 
-    # stratum route add <org> <service> [-d DOMAIN] [-t TARGET] [--no-ws] [--max-body BODY] [--org-dir DIR] [--no-reload]
+    # stratum route add <org> <service> [target] [-d DOMAIN] [-t TARGET] [--no-ws] [--max-body BODY] [--org-dir DIR] [--no-reload]
     r_add = route_sub.add_parser("add", help=t("cmd_route_add"))
     r_add.add_argument("org", help=t("arg_org"))
     r_add.add_argument("service", help=t("arg_service"))
+    r_add.add_argument("target_pos", nargs="?", default=None, help=argparse.SUPPRESS)
     r_add.add_argument("-d", "--domain", help=t("arg_domain"))
     r_add.add_argument("-t", "--target", help=t("arg_target"))
     r_add.add_argument("--no-websocket", action="store_true", help=t("arg_no_websocket"))
@@ -167,8 +168,9 @@ def main():
             pass
 
     # Pre-parse early flags (--lang / -l and --core-path / -C)
+    # Note: '-l' is only treated as language if its value is 'en' or 'es', avoiding collision with 'secret -l <length>'
     for idx, arg in enumerate(sys.argv[:-1]):
-        if arg in ("--lang", "-l"):
+        if arg == "--lang" or (arg == "-l" and sys.argv[idx + 1].strip().lower() in ("en", "es")):
             set_language(sys.argv[idx + 1])
         elif arg in ("--core-path", "-C"):
             set_override_core_path(sys.argv[idx + 1])
@@ -194,11 +196,12 @@ def main():
             parser.parse_args(["db", "--help"])
     elif args.command == "route":
         if args.route_command == "add":
+            effective_target = args.target or getattr(args, "target_pos", None)
             add_route(
                 org=args.org,
                 service=args.service,
                 domain=args.domain,
-                target=args.target,
+                target=effective_target,
                 websocket=not args.no_websocket,
                 max_body=args.max_body,
                 org_dir=args.org_dir,

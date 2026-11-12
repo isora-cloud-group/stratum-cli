@@ -15,6 +15,7 @@ SQL Injection & Identifier Quoting:
 """
 
 import datetime
+import os
 import subprocess
 import urllib.parse
 from pathlib import Path
@@ -63,6 +64,8 @@ class PostgresEngine(BaseDatabaseEngine):
         db_env = get_database_env(root)
         admin_user = db_env.get("POSTGRES_USER", "stratum_admin")
         admin_db = db_env.get("POSTGRES_DB", "stratum_db")
+        admin_pass = db_env.get("POSTGRES_PASSWORD", "")
+        pg_env = {"PGPASSWORD": admin_pass} if admin_pass else None
 
         # SQL Escaping: Double all single quotes to prevent SQL breakout
         escaped_password = app_password.replace("'", "''")
@@ -79,19 +82,37 @@ class PostgresEngine(BaseDatabaseEngine):
         END
         $$;
         """
-        code, out, err = exec_in_container(self.target_container, ["psql", "-U", admin_user, "-d", admin_db, "-c", role_sql])
+        code, out, err = exec_in_container(
+            self.target_container,
+            ["psql", "-U", admin_user, "-d", admin_db, "-c", role_sql],
+            env=pg_env,
+        )
         if code != 0:
             raise ProvisioningError(f"Failed to create PostgreSQL role '{user_name}':\n{err}")
 
         # 2. Create Database with double-quoted identifiers
         create_db_sql = f'CREATE DATABASE "{db_name}" OWNER "{user_name}";'
-        code_db, _, err_db = exec_in_container(self.target_container, ["psql", "-U", admin_user, "-d", admin_db, "-c", create_db_sql])
+        code_db, _, err_db = exec_in_container(
+            self.target_container,
+            ["psql", "-U", admin_user, "-d", admin_db, "-c", create_db_sql],
+            env=pg_env,
+        )
         if code_db != 0 and "already exists" not in err_db.lower():
             raise ProvisioningError(f"Failed to create PostgreSQL database '{db_name}':\n{err_db}")
 
-        # 3. Grant Privileges safely
-        grant_sql = f'GRANT ALL PRIVILEGES ON DATABASE "{db_name}" TO "{user_name}";'
-        exec_in_container(self.target_container, ["psql", "-U", admin_user, "-d", admin_db, "-c", grant_sql])
+        # 3. Grant Privileges safely (including PostgreSQL 15+ public schema ownership/grants)
+        grant_sql = f'ALTER DATABASE "{db_name}" OWNER TO "{user_name}"; GRANT ALL PRIVILEGES ON DATABASE "{db_name}" TO "{user_name}";'
+        exec_in_container(
+            self.target_container,
+            ["psql", "-U", admin_user, "-d", admin_db, "-c", grant_sql],
+            env=pg_env,
+        )
+        schema_sql = f'GRANT ALL ON SCHEMA public TO "{user_name}";'
+        exec_in_container(
+            self.target_container,
+            ["psql", "-U", admin_user, "-d", db_name, "-c", schema_sql],
+            env=pg_env,
+        )
 
         host = "stratum-database-nginx"
         port = 5432
@@ -126,7 +147,7 @@ DATABASE_URL={uri}"""
         base_dir = output_dir.resolve()
         tenant_dir = (base_dir / org.lower()).resolve()
 
-        if not str(tenant_dir).startswith(str(base_dir)):
+        if os.path.commonpath([str(base_dir), str(tenant_dir)]) != str(base_dir):
             raise ProvisioningError(f"Path traversal detected in backup target directory: {tenant_dir}")
 
         tenant_dir.mkdir(parents=True, exist_ok=True)
@@ -135,8 +156,12 @@ DATABASE_URL={uri}"""
         root = self.root_dir or find_stratum_root()
         db_env = get_database_env(root)
         admin_user = db_env.get("POSTGRES_USER", "stratum_admin")
+        admin_pass = db_env.get("POSTGRES_PASSWORD", "")
 
-        cmd = ["docker", "exec", self.target_container, "pg_dump", "-U", admin_user, "-Fc", db_name]
+        cmd = ["docker", "exec"]
+        if admin_pass:
+            cmd.extend(["-e", f"PGPASSWORD={admin_pass}"])
+        cmd.extend([self.target_container, "pg_dump", "-U", admin_user, "-Fc", db_name])
 
         with open(backup_file, "wb") as f:
             res = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, check=False)
