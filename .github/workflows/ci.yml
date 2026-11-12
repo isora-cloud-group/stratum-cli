@@ -1,0 +1,97 @@
+name: Continuous Integration & Verification
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # --------------------------------------------------------------------------
+  # 1. Unit Tests & Zero-Dependency Invariant Verification
+  # --------------------------------------------------------------------------
+  unit-tests:
+    name: Python Unit Tests & Security Validation
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Verify Zero External Dependencies in pyproject.toml
+        run: |
+          grep -q 'dependencies = \[\]' pyproject.toml || {
+            echo "Error: External runtime dependencies detected in pyproject.toml!"
+            exit 1
+          }
+
+      - name: Verify No Shell Injection (shell=True) in Runtime Code
+        run: |
+          if grep -rn 'shell\s*=\s*True' stratum_cli/; then
+            echo "Error: Prohibited 'shell=True' found in stratum_cli/!"
+            exit 1
+          fi
+
+      - name: Run Complete Unittest Suite
+        run: |
+          PY_BIN=$(command -v python3 || command -v python)
+          "$PY_BIN" -m unittest discover -s tests -p "test_*.py" -v
+
+  # --------------------------------------------------------------------------
+  # 2. CLI End-to-End & Installer Verification
+  # --------------------------------------------------------------------------
+  installer-and-e2e:
+    name: Installer Syntax & End-to-End CLI Smoke Test
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    needs: [unit-tests]
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Validate install.sh Bash Syntax
+        run: bash -n install.sh
+
+      - name: Execute Non-Interactive Isolated Installation & CLI Smoke Tests
+        run: |
+          TMP_ROOT=$(mktemp -d)
+          MOCK_CORE="$TMP_ROOT/stratum-core"
+          MOCK_ORG="$TMP_ROOT/stratum-org"
+          MOCK_BK="$TMP_ROOT/stratum-backups"
+          MOCK_BIN="$TMP_ROOT/bin"
+          export STRATUM_CONFIG="$TMP_ROOT/config.json"
+
+          mkdir -p "$MOCK_CORE/dmz" "$MOCK_CORE/database" "$MOCK_ORG/nginx/conf.d" "$MOCK_BIN"
+          touch "$MOCK_CORE/dmz/docker-compose.yml" "$MOCK_CORE/database/docker-compose.yml" "$MOCK_ORG/docker-compose.yml"
+
+          # 1. Run non-interactive installer into user-space temp directory
+          bash install.sh --yes \
+            --core-path "$MOCK_CORE" \
+            --backup-dir "$MOCK_BK" \
+            --install-dir "$MOCK_BIN"
+
+          # 2. Verify installed binary wrapper works
+          "$MOCK_BIN/stratum" --version
+          "$MOCK_BIN/stratum" config show
+          "$MOCK_BIN/stratum" db list-engines
+
+          # 3. Verify cryptographic secret generation in offline mode (EN & ES)
+          SECRET_OUT=$("$MOCK_BIN/stratum" -l es secret -l 24 -q -o)
+          [ "${#SECRET_OUT}" -eq 24 ] || { echo "Expected 24-char secret, got ${#SECRET_OUT}"; exit 1; }
+
+          # 4. Verify declarative route lifecycle (add, list, remove) with --no-reload
+          "$MOCK_BIN/stratum" route add sgpt web stratum-app-sgpt-web:80 \
+            --domain sandrapuerto.com \
+            --org-dir "$MOCK_ORG" \
+            --no-reload
+          [ -f "$MOCK_ORG/nginx/conf.d/web.conf" ] || { echo "Route file web.conf not created!"; exit 1; }
+
+          "$MOCK_BIN/stratum" route list sgpt --org-dir "$MOCK_ORG"
+          "$MOCK_BIN/stratum" route remove sgpt web --org-dir "$MOCK_ORG" --no-reload
+          [ ! -f "$MOCK_ORG/nginx/conf.d/web.conf" ] || { echo "Route file web.conf was not removed!"; exit 1; }
+
+          rm -rf "$TMP_ROOT"

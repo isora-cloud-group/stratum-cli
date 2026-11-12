@@ -7,7 +7,7 @@
 
 ## Key Design Principles
 1. **Zero External Runtime Dependencies:** The CLI relies exclusively on the Python standard library (`argparse`, `dataclasses`, `hmac`, `hashlib`, `secrets`, `pathlib`, `subprocess`, `json`, `re`). Do NOT add third-party dependencies (`click`, `requests`, `pydantic`) to runtime requirements.
-2. **Deterministic Identifiers:** All tenant and service slugs must strictly conform to `^[a-z0-9]+(?:-[a-z0-9]+)*$` via `validators.py`.
+2. **Deterministic Identifiers:** All tenant and service slugs must strictly conform to `[a-z0-9_-]+` via `stratum_cli/core/config.py`.
 3. **Command Injection Prevention:** All system calls must invoke `subprocess.run(..., shell=False)` with arguments passed as structured lists.
 4. **Physical Entropy Sponge:** Cryptographic generation in `core/entropy.py` mixes system PRNG with timing and environmental noise through HMAC-SHA512.
 

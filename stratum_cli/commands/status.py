@@ -53,8 +53,28 @@ def discover_active_tunnels():
     return tunnels
 
 
+def classify_org_container_role(container_name: str) -> str:
+    """Classifies a stratum-org-* container into its specific infrastructure role."""
+    clean = container_name.strip()
+    if clean.startswith("stratum-org-"):
+        clean = clean[len("stratum-org-"):]
+
+    suffix_map = [
+        ("-nginx", "Org Boundary"),
+        ("-redis", "Org Redis Cache"),
+        ("-postgres", "Org PostgreSQL"),
+        ("-mongodb", "Org MongoDB"),
+    ]
+    for suffix, label in suffix_map:
+        if clean.endswith(suffix):
+            org_slug = clean[:-len(suffix)]
+            return f"{label} ({org_slug.upper()})" if org_slug else label
+
+    return f"Org Island ({clean.upper()})" if clean else "Org Boundary"
+
+
 def discover_active_organizations():
-    """Dynamically discovers all active Organization Boundary Client containers (stratum-org-*)."""
+    """Dynamically discovers all active Organization Island containers (stratum-org-*)."""
     orgs = []
     seen = set()
     try:
@@ -69,8 +89,7 @@ def discover_active_organizations():
                 name = name.strip()
                 if name and name not in seen:
                     seen.add(name)
-                    clean = name.replace("stratum-org-", "").replace("-nginx", "")
-                    role = f"Org Boundary ({clean.upper()})" if clean else "Org Boundary"
+                    role = classify_org_container_role(name)
                     orgs.append((role, name))
     except Exception:
         pass

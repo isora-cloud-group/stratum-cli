@@ -42,7 +42,8 @@ def run_diagnostics():
 
     # 1. Docker Daemon Check
     total_checks += 1
-    if is_docker_available():
+    docker_ok = is_docker_available()
+    if docker_ok:
         print(f"{t('doc_pass')} {t('doc_docker_ok')}")
         checks_passed += 1
     else:
@@ -69,40 +70,47 @@ def run_diagnostics():
 
     # 4. Stratum DMZ Network Check
     total_checks += 1
-    try:
-        res = subprocess.run(
-            ["docker", "network", "inspect", "stratum_dmz"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False
-        )
-        if res.returncode == 0:
-            print(f"{t('doc_pass')} {t('doc_dmz_ok')}")
-            checks_passed += 1
-        else:
-            print(f"{t('doc_warn')} {t('doc_dmz_warn')}")
-    except Exception:
-        print(f"{t('doc_fail')} {t('doc_dmz_fail')}")
+    if docker_ok:
+        try:
+            res = subprocess.run(
+                ["docker", "network", "inspect", "stratum_dmz"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False
+            )
+            if res.returncode == 0:
+                print(f"{t('doc_pass')} {t('doc_dmz_ok')}")
+                checks_passed += 1
+            else:
+                print(f"{t('doc_warn')} {t('doc_dmz_warn')}")
+        except Exception:
+            print(f"{t('doc_fail')} {t('doc_dmz_fail')}")
+    else:
+        print(f"{t('doc_warn')} {t('doc_dmz_warn')}")
 
     # 4b. Stratum Database Internal Isolated Network Check
     total_checks += 1
-    try:
-        res = subprocess.run(
-            ["docker", "network", "inspect", "stratum_database_internal"],
-            capture_output=True,
-            text=True,
-            check=False
-        )
-        if res.returncode == 0:
-            if '"Internal": true' in res.stdout:
-                print(f"{t('doc_pass')} Stratum Database Internal Isolated Network verified (internal: true).")
-                checks_passed += 1
+    if docker_ok:
+        try:
+            res = subprocess.run(
+                ["docker", "network", "inspect", "stratum_database_internal"],
+                capture_output=True,
+                text=True,
+                check=False
+            )
+            if res.returncode == 0:
+                if '"Internal": true' in res.stdout:
+                    print(f"{t('doc_pass')} Stratum Database Internal Isolated Network verified (internal: true).")
+                    checks_passed += 1
+                else:
+                    print(f"{t('doc_warn')} Warning: stratum_database_internal is active but 'internal: true' flag is missing!")
             else:
-                print(f"{t('doc_warn')} Warning: stratum_database_internal is active but 'internal: true' flag is missing!")
-        else:
-            print(f"{t('doc_info')} Database internal isolated network offline (checked upon database deployment).")
+                print(f"{t('doc_info')} Database internal isolated network offline (checked upon database deployment).")
+                checks_passed += 1
+        except Exception:
+            print(f"{t('doc_info')} Database internal network inspect skipped.")
             checks_passed += 1
-    except Exception:
+    else:
         print(f"{t('doc_info')} Database internal network inspect skipped.")
         checks_passed += 1
 
