@@ -17,6 +17,7 @@ Junior Study Note:
   strictly prevents Shell Injection attacks compared to `os.system("docker exec " + cmd)`.
 """
 
+import os
 import shutil
 import subprocess
 from typing import Dict, List, Optional, Tuple
@@ -48,16 +49,23 @@ def exec_in_container(
     container_name: str,
     cmd: List[str],
     env: Optional[Dict[str, str]] = None,
-    raise_on_error: bool = False
+    raise_on_error: bool = False,
+    stdin_data: Optional[str] = None,
 ) -> Tuple[int, str, str]:
     """
     Executes a discrete binary command inside a running Docker container.
+
+    Supports streaming SQL, JavaScript, or sensitive payloads via standard input
+    (`docker exec -i`) and passing environment variables via the child process
+    environment (`-e VAR` without `=VALUE`) so secrets never appear in host CLI
+    arguments (`ps` / `/proc/<pid>/cmdline`).
 
     Args:
         container_name (str): Target container identifier (e.g., 'stratum-database-mongodb').
         cmd (List[str]): Command array to execute inside the container.
         env (Optional[Dict[str, str]]): Additional environment variables for execution context.
         raise_on_error (bool): If True, raises DockerExecutionError on non-zero exit codes.
+        stdin_data (Optional[str]): Optional text payload piped to the container command via stdin.
 
     Returns:
         Tuple[int, str, str]: A tuple of (exit_code, stdout_text, stderr_text).
@@ -66,17 +74,27 @@ def exec_in_container(
         DockerExecutionError: If `raise_on_error` is True and the command exits with non-zero code.
     """
     docker_args = ["docker", "exec"]
+    if stdin_data is not None:
+        docker_args.append("-i")
+
+    proc_env: Optional[Dict[str, str]] = None
     if env:
+        proc_env = os.environ.copy()
         for k, v in env.items():
-            docker_args.extend(["-e", f"{k}={v}"])
+            key_str = str(k)
+            docker_args.extend(["-e", key_str])
+            proc_env[key_str] = str(v)
+
     docker_args.append(container_name)
     docker_args.extend(cmd)
 
     res = subprocess.run(
         docker_args,
+        input=stdin_data,
+        env=proc_env,
         capture_output=True,
         text=True,
-        check=False
+        check=False,
     )
 
     if raise_on_error and res.returncode != 0:
@@ -84,7 +102,7 @@ def exec_in_container(
             command=docker_args,
             exit_code=res.returncode,
             stdout=res.stdout,
-            stderr=res.stderr
+            stderr=res.stderr,
         )
 
     return res.returncode, res.stdout, res.stderr
