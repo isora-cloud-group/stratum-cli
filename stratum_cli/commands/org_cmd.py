@@ -113,10 +113,11 @@ def _copy_org_template(template_dir: Path, target_dir: Path) -> List[str]:
                 dest_nginx = target_dir / "nginx"
                 dest_conf_d = dest_nginx / "conf.d"
                 dest_conf_d.mkdir(parents=True, exist_ok=True)
-                src_conf = item / "nginx.conf"
-                if src_conf.is_file() and not (dest_nginx / "nginx.conf").exists():
-                    shutil.copy2(src_conf, dest_nginx / "nginx.conf")
-                    copied.append("nginx/nginx.conf")
+                for fname in ("nginx.conf.template", "nginx.conf"):
+                    src_conf = item / fname
+                    if src_conf.is_file() and not (dest_nginx / fname).exists():
+                        shutil.copy2(src_conf, dest_nginx / fname)
+                        copied.append(f"nginx/{fname}")
                 gitkeep = dest_conf_d / ".gitkeep"
                 if not gitkeep.exists():
                     gitkeep.touch()

@@ -146,12 +146,14 @@ def _test_and_reload_nginx(container_name: str) -> Tuple[bool, str]:
     if not is_container_running(container_name):
         return False, "container_not_running"
 
-    code, stdout, stderr = exec_in_container(container_name, ["nginx", "-t"])
+    test_cmd = ["sh", "-c", 'CFG=/etc/nginx/nginx.conf; [ -f /tmp/nginx.conf ] && CFG=/tmp/nginx.conf; nginx -c "$CFG" -t']
+    code, stdout, stderr = exec_in_container(container_name, test_cmd)
     if code != 0:
         err_msg = stderr.strip() or stdout.strip() or "Syntax test failed"
         return False, err_msg
 
-    code, stdout, stderr = exec_in_container(container_name, ["nginx", "-s", "reload"])
+    reload_cmd = ["sh", "-c", 'CFG=/etc/nginx/nginx.conf; [ -f /tmp/nginx.conf ] && CFG=/tmp/nginx.conf; nginx -c "$CFG" -s reload']
+    code, stdout, stderr = exec_in_container(container_name, reload_cmd)
     if code != 0:
         err_msg = stderr.strip() or stdout.strip() or "Reload signal failed"
         return False, err_msg
