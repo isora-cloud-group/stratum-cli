@@ -218,15 +218,23 @@ def detect_profile_conflicts(
 
     has_multi_org = False
     has_unique_org_gateway = False
-    workload_scenarios: Set[str] = set()
+    has_unique_org_any = False
     has_prod_infra = False
     has_standalone = False
+    project_scenarios: Dict[str, Set[str]] = {}
 
     for cobj in containers:
         cname = str(cobj.get("Name", "")).lower().lstrip("/")
         labels = ((cobj.get("Config", {}) or {}).get("Labels", {}) or {})
         scenario = str(labels.get("com.stratum-core.scenario", "")).strip().lower()
         compose_svc = str(labels.get("com.docker.compose.service", "")).strip().lower()
+        compose_project = str(labels.get("com.docker.compose.project", "")).strip().lower()
+        if not compose_project:
+            compose_project = re.sub(
+                r"-(unique-org-dedicated|unique-org|multi-org-dedicated|multi-org|standalone)$",
+                "",
+                cname,
+            )
         role_label = str(labels.get("com.stratum-core.role", "")).strip().lower()
 
         if scenario == "all":
@@ -238,6 +246,7 @@ def detect_profile_conflicts(
 
         if cname in ("stratum-gateway-cloudflared", "stratum-gateway-npm", "stratum-apps-gatekeeper"):
             has_unique_org_gateway = True
+            has_unique_org_any = True
             has_prod_infra = True
 
         if cname in ("stratum-dmz-anchor", "stratum-database-postgres", "stratum-database-mongodb", "stratum-database-nginx"):
@@ -245,45 +254,46 @@ def detect_profile_conflicts(
 
         if _is_standalone_container(cobj):
             has_standalone = True
-            workload_scenarios.add("standalone")
+            project_scenarios.setdefault(compose_project, set()).add("standalone")
             continue
 
         is_gateway_or_core = cname.startswith("stratum-gateway-") or cname == "stratum-apps-gatekeeper" or role_label in (
             "edge-tunnel", "reverse-proxy", "apps-gatekeeper"
         )
         if not is_gateway_or_core:
+            detected_scenario: Optional[str] = None
             if scenario in ("multi-org", "multi-org-dedicated", "unique-org", "unique-org-dedicated"):
-                workload_scenarios.add(scenario)
-                has_prod_infra = True
-                if scenario.startswith("multi-org"):
-                    has_multi_org = True
+                detected_scenario = scenario
             elif compose_svc.endswith("-unique-org-dedicated") or "-unique-org-dedicated" in cname:
-                workload_scenarios.add("unique-org-dedicated")
-                has_prod_infra = True
+                detected_scenario = "unique-org-dedicated"
             elif compose_svc.endswith("-unique-org") or "-unique-org" in cname:
-                workload_scenarios.add("unique-org")
-                has_prod_infra = True
+                detected_scenario = "unique-org"
             elif compose_svc.endswith("-multi-org-dedicated") or "-multi-org-dedicated" in cname:
-                workload_scenarios.add("multi-org-dedicated")
-                has_multi_org = True
-                has_prod_infra = True
+                detected_scenario = "multi-org-dedicated"
             elif compose_svc.endswith("-multi-org") or "-multi-org" in cname:
-                workload_scenarios.add("multi-org")
-                has_multi_org = True
-                has_prod_infra = True
+                detected_scenario = "multi-org"
 
-    if has_multi_org and (has_unique_org_gateway or "unique-org" in workload_scenarios or "unique-org-dedicated" in workload_scenarios):
+            if detected_scenario:
+                has_prod_infra = True
+                project_scenarios.setdefault(compose_project, set()).add(detected_scenario)
+                if detected_scenario.startswith("multi-org"):
+                    has_multi_org = True
+                if detected_scenario.startswith("unique-org"):
+                    has_unique_org_any = True
+
+    if has_multi_org and (has_unique_org_gateway or has_unique_org_any):
         conflicts.append(
             "Incompatible simultaneous containers detected: 'multi-org' (stratum-org/tunnels) cannot coexist with 'unique-org' (gateway/apps-gatekeeper)."
         )
-    if "unique-org" in workload_scenarios and "unique-org-dedicated" in workload_scenarios:
-        conflicts.append(
-            "Incompatible simultaneous workload profiles detected: 'unique-org' and 'unique-org-dedicated'."
-        )
-    if "multi-org" in workload_scenarios and "multi-org-dedicated" in workload_scenarios:
-        conflicts.append(
-            "Incompatible simultaneous workload profiles detected: 'multi-org' and 'multi-org-dedicated'."
-        )
+    for proj, p_scenarios in sorted(project_scenarios.items()):
+        if "unique-org" in p_scenarios and "unique-org-dedicated" in p_scenarios:
+            conflicts.append(
+                f"Incompatible workload profiles in project '{proj}': 'unique-org' and 'unique-org-dedicated'."
+            )
+        if "multi-org" in p_scenarios and "multi-org-dedicated" in p_scenarios:
+            conflicts.append(
+                f"Incompatible workload profiles in project '{proj}': 'multi-org' and 'multi-org-dedicated'."
+            )
     if has_standalone and has_prod_infra:
         conflicts.append(
             "Incompatible simultaneous deployment: 'standalone' containers cannot run alongside production Stratum infrastructure."
@@ -437,15 +447,17 @@ def run_diagnostics(live_probes: bool = False) -> None:
     if os.environ.get("COMPOSE_PROFILES", "").strip():
         env_profiles_map["ENV:COMPOSE_PROFILES"] = os.environ["COMPOSE_PROFILES"].split(",")
 
-    npm_env_bind: Optional[str] = None
+    env_npm_bind: Optional[str] = os.environ.get("NPM_ADMIN_BIND", "").strip() or None
+    file_npm_bind: Optional[str] = None
     gateway_env_path = root / "gateway" / ".env" if root else None
     if gateway_env_path and gateway_env_path.is_file():
         try:
             gw_env = parse_env_file(gateway_env_path)
             if "NPM_ADMIN_BIND" in gw_env:
-                npm_env_bind = gw_env["NPM_ADMIN_BIND"]
+                file_npm_bind = gw_env["NPM_ADMIN_BIND"].strip() or None
         except Exception:
             pass
+    npm_env_bind = env_npm_bind or file_npm_bind
 
     for env_path in env_files:
         if env_path.is_file():
@@ -463,6 +475,7 @@ def run_diagnostics(live_probes: bool = False) -> None:
         dynamic_internal_nets = [
             n for n in all_nets
             if n not in CORE_INTERNAL_NETWORKS
+            and not re.match(r"^(?:stratum_)?[a-z0-9_-]+_standalone(?:_local)?$", n)
             and (
                 re.match(r"^stratum_[a-z0-9-]+_(internal|ingress)$", n)
                 or re.match(r"^[a-z0-9-]+_internal$", n)
@@ -482,6 +495,20 @@ def run_diagnostics(live_probes: bool = False) -> None:
                 record_pass(f"Network '{net_name}' enforces internal: true.")
             else:
                 record_fail(f"Network '{net_name}' has Internal={is_internal} (expected true).")
+
+        # Standalone local loopback bridges (enable_icc=false, non-internal so Docker binds 127.0.0.1)
+        standalone_bridge_nets = sorted({
+            n for n in all_nets
+            if re.match(r"^stratum_[a-z0-9_-]+_standalone(?:_local)?$", n)
+        })
+        if standalone_bridge_nets:
+            for st_net in _docker_inspect_json("network", standalone_bridge_nets):
+                st_name = str(st_net.get("Name", ""))
+                st_icc = str((st_net.get("Options", {}) or {}).get("com.docker.network.bridge.enable_icc", "")).lower()
+                if st_icc == "false":
+                    record_pass(f"Standalone bridge '{st_name}' enforces enable_icc=false (non-internal for 127.0.0.1 bind).")
+                else:
+                    record_fail(f"Standalone bridge '{st_name}' has enable_icc='{st_icc}' (expected 'false').")
 
         # Running containers inspect
         running_ids = _list_docker_names("ps", ["-q"])
@@ -582,13 +609,23 @@ def run_diagnostics(live_probes: bool = False) -> None:
                 record_pass(msg)
             else:
                 record_fail(msg)
+        if file_npm_bind and env_npm_bind and file_npm_bind != env_npm_bind:
+            if is_allowed_admin_bind_ip(file_npm_bind):
+                record_pass(f"gateway/.env NPM_ADMIN_BIND='{file_npm_bind}' is within loopback or Tailscale 100.64.0.0/10.")
+            else:
+                record_fail(f"gateway/.env NPM_ADMIN_BIND='{file_npm_bind}' violates Zero Public Ports (allowed: 127.0.0.0/8, ::1, 100.64.0.0/10).")
     else:
         record_info("Docker network, port-binding, and engine confinement checks skipped (Docker daemon offline).")
-        if npm_env_bind is not None and npm_env_bind.strip():
-            if is_allowed_admin_bind_ip(npm_env_bind):
-                record_pass(f"NPM_ADMIN_BIND='{npm_env_bind}' in gateway/.env is within loopback or Tailscale 100.64.0.0/10.")
+        seen_binds: List[str] = []
+        for candidate_bind in (env_npm_bind, file_npm_bind):
+            if candidate_bind and candidate_bind not in seen_binds:
+                seen_binds.append(candidate_bind)
+        for bind_val in seen_binds:
+            src_label = "env NPM_ADMIN_BIND" if bind_val == env_npm_bind else "gateway/.env NPM_ADMIN_BIND"
+            if is_allowed_admin_bind_ip(bind_val):
+                record_pass(f"{src_label}='{bind_val}' is within loopback or Tailscale 100.64.0.0/10.")
             else:
-                record_fail(f"NPM_ADMIN_BIND='{npm_env_bind}' in gateway/.env violates Zero Public Ports.")
+                record_fail(f"{src_label}='{bind_val}' violates Zero Public Ports.")
 
     # 5. Incompatible Profile Combinations Check
     profile_conflicts = detect_profile_conflicts(env_profiles_map, running_containers)
@@ -707,7 +744,7 @@ def run_diagnostics(live_probes: bool = False) -> None:
 
             if gk_running:
                 dmz_probe_host = None
-                for candidate in ("stratum-gateway-npm", "stratum-dmz-anchor"):
+                for candidate in ("stratum-gateway-npm", "stratum-database-nginx", "stratum-dmz-anchor"):
                     if is_container_running(candidate):
                         dmz_probe_host = candidate
                         break
