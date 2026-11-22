@@ -1,25 +1,36 @@
+"""
+Unit tests for Stratum CLI Parser, Status Classification, Org & DB Commands.
+"""
+
+import io
+import os
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
 from stratum_cli.cli import build_parser
-from stratum_cli.commands.status import classify_org_container_role
+from stratum_cli.commands.db import create_tenant_db, drop_tenant_db, rotate_tenant_db_password
+from stratum_cli.commands.org_cmd import create_organization, delete_organization
+from stratum_cli.commands.status import BASE_CORE_CONTAINERS, classify_org_container_role
 
 
-class TestCliParser(unittest.TestCase):
-    """Validates command-line interface grammar and options."""
+class TestCliParserAndCommands(unittest.TestCase):
+    """Validates CLI grammar, org/db command workflows, and status discovery."""
 
     def setUp(self):
         self.parser = build_parser()
 
     def test_parser_has_core_commands(self):
-        """Ensures all primary subcommands are registered."""
         subparsers = [action for action in self.parser._actions if action.dest == "command"]
         self.assertTrue(len(subparsers) > 0)
         choices = subparsers[0].choices
-        expected_commands = {"db", "route", "doctor", "status", "secret", "backup", "config"}
+        expected_commands = {"org", "db", "route", "doctor", "status", "secret", "backup", "config"}
         for cmd in expected_commands:
             self.assertIn(cmd, choices, f"Missing expected subcommand: {cmd}")
 
     def test_secret_command_args(self):
-        """Tests parsing options for 'stratum secret' command (long & short flags)."""
         args = self.parser.parse_args(["secret", "--length", "48", "--count", "3", "--offline"])
         self.assertEqual(args.command, "secret")
         self.assertEqual(args.length, 48)
@@ -35,31 +46,134 @@ class TestCliParser(unittest.TestCase):
         self.assertTrue(args_short.quiet)
 
     def test_route_add_target_positional_and_flag(self):
-        """Ensures 'stratum route add' supports target both positionally and via --target."""
-        args_pos = self.parser.parse_args(["route", "add", "sgpt", "web", "stratum-app-sgpt-web:80", "--domain", "sandrapuerto.com"])
+        args_pos = self.parser.parse_args([
+            "route", "add", "sgpt", "web", "stratum-app-sgpt-web:80",
+            "--domain", "sandrapuerto.com", "--push-target", "nextcloud-push:7867",
+        ])
         self.assertEqual(args_pos.org, "sgpt")
         self.assertEqual(args_pos.service, "web")
         self.assertEqual(args_pos.target_pos, "stratum-app-sgpt-web:80")
-        self.assertEqual(args_pos.domain, "sandrapuerto.com")
+        self.assertEqual(args_pos.push_target, "nextcloud-push:7867")
 
         args_flag = self.parser.parse_args(["route", "add", "sgpt", "web", "--target", "stratum-app-sgpt-web:80", "--domain", "sandrapuerto.com"])
         self.assertEqual(args_flag.target, "stratum-app-sgpt-web:80")
         self.assertIsNone(args_flag.target_pos)
 
+    def test_new_subcommand_parsers(self):
+        args_org = self.parser.parse_args(["org", "create", "acme", "--tunnel-subnet", "172.31.1.0/28", "--dry-run"])
+        self.assertEqual(args_org.org_command, "create")
+        self.assertEqual(args_org.tunnel_subnet, "172.31.1.0/28")
+        self.assertTrue(args_org.dry_run)
+
+        args_drop = self.parser.parse_args(["db", "drop", "acme", "nextcloud", "-e", "postgres", "--dry-run", "--yes"])
+        self.assertEqual(args_drop.db_command, "drop")
+        self.assertTrue(args_drop.dry_run)
+        self.assertTrue(args_drop.yes)
+
+        args_rot = self.parser.parse_args(["db", "rotate-password", "acme", "nextcloud", "-e", "mongo", "--password-stdin"])
+        self.assertEqual(args_rot.db_command, "rotate-password")
+        self.assertTrue(args_rot.password_stdin)
+
+        args_uo = self.parser.parse_args(["route", "unique-org", "nextcloud", "--port", "7867", "--domain", "nc.acme.com", "--check"])
+        self.assertEqual(args_uo.route_command, "unique-org")
+        self.assertEqual(args_uo.port, 7867)
+        self.assertTrue(args_uo.check)
+
     def test_status_org_container_role_classification(self):
-        """Ensures stratum-org-* containers are accurately classified by role."""
         self.assertEqual(classify_org_container_role("stratum-org-acme-nginx"), "Org Boundary (ACME)")
+        self.assertEqual(classify_org_container_role("stratum-org-acme-valkey"), "Org Valkey Cache (ACME)")
         self.assertEqual(classify_org_container_role("stratum-org-acme-redis"), "Org Redis Cache (ACME)")
         self.assertEqual(classify_org_container_role("stratum-org-acme-postgres"), "Org PostgreSQL (ACME)")
         self.assertEqual(classify_org_container_role("stratum-org-acme-mongodb"), "Org MongoDB (ACME)")
 
+        core_names = {c for _, c in BASE_CORE_CONTAINERS}
+        self.assertIn("stratum-gateway-cloudflared", core_names)
+        self.assertIn("stratum-gateway-npm", core_names)
+        self.assertIn("stratum-apps-gatekeeper", core_names)
+
     def test_doctor_command_args(self):
-        """Tests parsing options for 'stratum doctor' and 'stratum status'."""
-        args_doc = self.parser.parse_args(["doctor"])
+        args_doc = self.parser.parse_args(["doctor", "--live-probes"])
         self.assertEqual(args_doc.command, "doctor")
+        self.assertTrue(args_doc.live_probes)
 
         args_status = self.parser.parse_args(["status"])
         self.assertEqual(args_status.command, "status")
+
+    def test_org_create_dry_run_and_real_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = Path(tmp_dir) / "acme-org"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                dry = create_organization("acme", org_dir=str(target), tunnel_subnet="172.31.1.0/28", dry_run=True)
+            self.assertEqual(dry["status"], "dry_run")
+            self.assertFalse(target.exists())
+
+            with redirect_stdout(buf):
+                created = create_organization("acme", org_dir=str(target), tunnel_subnet="172.31.1.0/28", dry_run=False)
+            self.assertEqual(created["status"], "created")
+            env_file = target / ".env"
+            self.assertTrue(env_file.is_file())
+            env_text = env_file.read_text(encoding="utf-8")
+            self.assertIn("STRATUM_CACHE_IMAGE=valkey/valkey", env_text)
+            self.assertIn("TENANT_ORG=acme", env_text)
+            self.assertIn("TENANT_INGRESS_SUBNET=172.31.1.0/28", env_text)
+            self.assertIn("VALKEY_PASSWORD=", env_text)
+            if os.name != "nt":
+                self.assertEqual(oct(env_file.stat().st_mode & 0o777), "0o600")
+
+            # Re-running preserves existing .env secrets
+            with redirect_stdout(buf):
+                rerun = create_organization("acme", org_dir=str(target), dry_run=False)
+            self.assertEqual(rerun["status"], "exists")
+            self.assertEqual(env_file.read_text(encoding="utf-8"), env_text)
+
+    def test_org_delete_dry_run_requires_yes_and_blocks_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = Path(tmp_dir) / "acme-org"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                res = delete_organization("acme", org_dir=str(target), dry_run=True)
+            self.assertEqual(res["status"], "dry_run")
+
+            # Path traversal rejected
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf), self.assertRaises(SystemExit) as ctx:
+                delete_organization("acme", org_dir="../escape", dry_run=True)
+            self.assertEqual(ctx.exception.code, 1)
+
+            # Non-interactive delete without --yes fails
+            target.mkdir()
+            with patch("sys.stdin.isatty", return_value=False), redirect_stderr(err_buf), self.assertRaises(SystemExit) as ctx2:
+                delete_organization("acme", org_dir=str(target), dry_run=False, yes=False)
+            self.assertEqual(ctx2.exception.code, 1)
+
+    def test_db_drop_dry_run_and_cli_password_warning(self):
+        out_buf = io.StringIO()
+        with redirect_stdout(out_buf):
+            drop_tenant_db("acme", "nextcloud", "postgres", dry_run=True)
+        self.assertIn("DRY-RUN", out_buf.getvalue())
+        self.assertIn("acme_nextcloud", out_buf.getvalue())
+
+        # Non-interactive drop without --yes fails
+        err_buf = io.StringIO()
+        with patch("sys.stdin.isatty", return_value=False), redirect_stderr(err_buf), self.assertRaises(SystemExit) as ctx:
+            drop_tenant_db("acme", "nextcloud", "postgres", dry_run=False, yes=False)
+        self.assertEqual(ctx.exception.code, 1)
+
+        # CLI -p emits warning to stderr
+        with redirect_stdout(io.StringIO()), redirect_stderr(err_buf):
+            create_tenant_db("acme", "nextcloud", "postgres", password="InlinePassword_123", dry_run=True)
+        self.assertIn("--password-stdin", err_buf.getvalue())
+
+        # rotate-password --dry-run
+        rot_buf = io.StringIO()
+        with redirect_stdout(rot_buf):
+            rotate_tenant_db_password("acme", "nextcloud", "postgres", dry_run=True)
+        self.assertIn("DRY-RUN", rot_buf.getvalue())
+
+        # --password-stdin reads secret cleanly
+        with patch("sys.stdin", io.StringIO("StdinSecret_999\n")), redirect_stdout(io.StringIO()):
+            create_tenant_db("acme", "nextcloud", "postgres", password_stdin=True, dry_run=True)
 
 
 if __name__ == "__main__":
