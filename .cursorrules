@@ -1,15 +1,18 @@
 # .cursorrules — Stratum-CLI Rules for AI and IDE
 
-# 1. Dependency Invariants
-- NEVER import third-party libraries in `stratum_cli/` runtime modules. Keep runtime dependencies to 0.
+# 1. Dependency & Compatibility Invariants
+- NEVER import third-party libraries in `stratum_cli/` runtime modules. Keep `dependencies = []`.
 - All code must execute cleanly under standard Python 3.10+.
-- Run unit tests with `python -m unittest discover -s tests`.
+- Run unit tests with `python -m unittest discover -s tests -v`.
 
-# 2. Security Standards
-- Always validate inputs through `stratum_cli.core.config` (`validate_tenant_identifier`, `validate_domain`, `validate_target`).
+# 2. Security & Architecture Standards
+- Validate all organization/project slugs against `^[a-z][a-z0-9-]{0,31}$` and tenant DB identifiers `<org>_<service>` (`<= 63` chars) via `stratum_cli.core.config`.
+- Validate `unique-org` upstreams against `^app-[a-z0-9][a-z0-9-]{0,48}$` and ports in `{80, 3000, 7867, 8000, 8080}`.
 - Never execute shell strings: `shell=True` is prohibited in `subprocess` calls.
-- Enforce the database naming contract: `[org]_[service]`.
+- Never pass SQL/JS secrets in CLI arguments (`-c`, `-p`, `-u`, `--eval`); stream via `stdin` (`exec_in_container(..., stdin_data=...)`) and pass credentials via child env (`-e VAR`).
+- Enforce Zero Public Ports (`0.0.0.0` / `::` prohibited; `NPM_ADMIN_BIND` restricted to loopback or Tailscale `100.64.0.0/10`; app host bindings permitted only on `127.0.0.1` under `standalone`).
+- Use Valkey (`valkey/valkey:8.1-alpine`, BSD-3-Clause) for cache defaults; treat Redis® references as strictly nominative.
 
 # 3. Metadata & Licensing
 - License: Apache License, Version 2.0 (Apache-2.0).
-- Author: Sandra Gabriela Puerto Torres / Isora Cloud Group.
+- Author & Copyright: Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group (AI implementation: Google Antigravity AI, DeepSeek).

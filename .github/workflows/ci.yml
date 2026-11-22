@@ -14,14 +14,43 @@ concurrency:
 jobs:
 
   # --------------------------------------------------------------------------
-  # 1. Unit Tests & Zero-Dependency Invariant Verification
+  # 1. Workflow Linting & Secret Scanning
   # --------------------------------------------------------------------------
-  unit-tests:
-    name: Python Unit Tests & Security Validation
-    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+  lint-and-secrets:
+    name: Workflow Linting & Secret Scanning
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate GitHub Actions Workflows (actionlint)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7
+
+      - name: Scan Git History for Secrets (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
+
+  # --------------------------------------------------------------------------
+  # 2. Unit Tests Matrix (Python 3.10 - 3.13) & Security Invariants
+  # --------------------------------------------------------------------------
+  unit-tests:
+    name: Python ${{ matrix.python-version }} Unit Tests & Invariants
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
 
       - name: Verify Zero External Dependencies in pyproject.toml
         run: |
@@ -39,19 +68,23 @@ jobs:
 
       - name: Run Complete Unittest Suite
         run: |
-          PY_BIN=$(command -v python3 || command -v python)
-          "$PY_BIN" -m unittest discover -s tests -p "test_*.py" -v
+          python -m unittest discover -s tests -p "test_*.py" -v
 
   # --------------------------------------------------------------------------
-  # 2. CLI End-to-End & Installer Verification
+  # 3. CLI End-to-End & Installer Verification
   # --------------------------------------------------------------------------
   installer-and-e2e:
     name: Installer Syntax & End-to-End CLI Smoke Test
-    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
-    needs: [unit-tests]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: [lint-and-secrets, unit-tests]
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Validate install.sh Bash Syntax
         run: bash -n install.sh
@@ -61,6 +94,7 @@ jobs:
           TMP_ROOT=$(mktemp -d)
           MOCK_CORE="$TMP_ROOT/stratum-core"
           MOCK_ORG="$TMP_ROOT/stratum-org"
+          MOCK_ORG_CREATED="$TMP_ROOT/acme-org"
           MOCK_BK="$TMP_ROOT/stratum-backups"
           MOCK_BIN="$TMP_ROOT/bin"
           export STRATUM_CONFIG="$TMP_ROOT/config.json"
@@ -74,24 +108,38 @@ jobs:
             --backup-dir "$MOCK_BK" \
             --install-dir "$MOCK_BIN"
 
-          # 2. Verify installed binary wrapper works
+          # 2. Verify installed binary wrapper & metadata commands
           "$MOCK_BIN/stratum" --version
           "$MOCK_BIN/stratum" config show
           "$MOCK_BIN/stratum" db list-engines
 
-          # 3. Verify cryptographic secret generation in offline mode (EN & ES)
-          SECRET_OUT=$("$MOCK_BIN/stratum" -l es secret -l 24 -q -o)
+          # 3. Verify offline-by-default secret generation (EN & ES)
+          SECRET_OUT=$("$MOCK_BIN/stratum" -l es secret -l 24 -q)
           [ "${#SECRET_OUT}" -eq 24 ] || { echo "Expected 24-char secret, got ${#SECRET_OUT}"; exit 1; }
 
-          # 4. Verify declarative route lifecycle (add, list, remove) with --no-reload
-          "$MOCK_BIN/stratum" route add sgpt web stratum-app-sgpt-web:80 \
-            --domain sandrapuerto.com \
+          # 4. Verify org create/delete dry-run & real Valkey .env creation (mode 0600)
+          "$MOCK_BIN/stratum" org create acme --org-dir "$MOCK_ORG_CREATED" --tunnel-subnet 172.31.1.0/28
+          [ -f "$MOCK_ORG_CREATED/.env" ] || { echo "Org .env not created!"; exit 1; }
+          grep -q 'STRATUM_CACHE_IMAGE=valkey/valkey' "$MOCK_ORG_CREATED/.env"
+          "$MOCK_BIN/stratum" org delete acme --org-dir "$MOCK_ORG_CREATED" --dry-run
+
+          # 5. Verify db dry-run commands & unique-org helper
+          "$MOCK_BIN/stratum" db create acme nextcloud -e postgres --dry-run
+          "$MOCK_BIN/stratum" db drop acme nextcloud -e postgres --dry-run
+          "$MOCK_BIN/stratum" db rotate-password acme nextcloud -e mongo --dry-run
+          "$MOCK_BIN/stratum" route unique-org nextcloud --port 80 --domain cloud.acme.com
+
+          # 6. Verify declarative route lifecycle (add with --push-target, list, remove) with --no-reload
+          "$MOCK_BIN/stratum" route add sgpt nextcloud stratum-app-sgpt-nextcloud:80 \
+            --push-target stratum-app-sgpt-nextcloud-push:7867 \
+            --domain cloud.sandrapuerto.com \
             --org-dir "$MOCK_ORG" \
             --no-reload
-          [ -f "$MOCK_ORG/nginx/conf.d/web.conf" ] || { echo "Route file web.conf not created!"; exit 1; }
+          [ -f "$MOCK_ORG/nginx/conf.d/nextcloud.conf" ] || { echo "Route file nextcloud.conf not created!"; exit 1; }
+          grep -q 'location /push' "$MOCK_ORG/nginx/conf.d/nextcloud.conf"
 
           "$MOCK_BIN/stratum" route list sgpt --org-dir "$MOCK_ORG"
-          "$MOCK_BIN/stratum" route remove sgpt web --org-dir "$MOCK_ORG" --no-reload
-          [ ! -f "$MOCK_ORG/nginx/conf.d/web.conf" ] || { echo "Route file web.conf was not removed!"; exit 1; }
+          "$MOCK_BIN/stratum" route remove sgpt nextcloud --org-dir "$MOCK_ORG" --no-reload
+          [ ! -f "$MOCK_ORG/nginx/conf.d/nextcloud.conf" ] || { echo "Route file nextcloud.conf was not removed!"; exit 1; }
 
           rm -rf "$TMP_ROOT"

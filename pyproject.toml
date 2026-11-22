@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stratum-cli"
-version = "2.0.0"
+version = "3.0.0"
 description = "Autonomous Multi-Tenant CLI and Lifecycle Orchestrator for Stratum-Core"
 readme = "README.md"
 authors = [
     { name = "Sandra Gabriela Puerto Torres / Isora Cloud Group", email = "contact@isora.com.co" }
 ]
 license = { text = "Apache-2.0" }
-keywords = ["stratum", "docker", "multi-tenant", "zero-trust", "devops", "orchestration", "database-provisioner"]
+keywords = ["stratum", "docker", "multi-tenant", "unique-org", "valkey", "zero-trust", "devops", "orchestration", "database-provisioner"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
@@ -20,14 +20,14 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: System :: Systems Administration",
     "Topic :: Database :: Database Engines/Servers",
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = []
 
 [project.scripts]
