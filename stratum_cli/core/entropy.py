@@ -237,7 +237,7 @@ def harvest_atmospheric_entropy(sample_count: int = 3, timeout_sec: float = 1.2)
     return bytes(weather_bytes), reports
 
 
-def harvest_real_entropy(offline_mode: bool = False) -> Tuple[bytes, Dict[str, Any]]:
+def harvest_real_entropy(offline_mode: bool = True) -> Tuple[bytes, Dict[str, Any]]:
     """
     Gathers multi-layered entropy across OS CSPRNG, physical hardware jitter,
     and dynamically sampled planetary atmospheric readings, compressing them with an HMAC-SHA512 sponge.
@@ -295,8 +295,9 @@ def _generate_single_secret_from_digest(
     target_alphabet: str,
     sequence_id: int = 0
 ) -> str:
-    """Generates a single shell-safe secret perturbed by the entropy digest."""
+    """Generates a single shell-safe secret perturbed by the entropy digest using unbiased rejection sampling."""
     alpha_len = len(target_alphabet)
+    limit = 256 - (256 % alpha_len)
     seq_hasher = hashlib.sha512(entropy_digest)
     seq_hasher.update(sequence_id.to_bytes(4, "big"))
     seq_digest = seq_hasher.digest()
@@ -306,16 +307,25 @@ def _generate_single_secret_from_digest(
     req_digit = any(c.isdigit() for c in target_alphabet)
     req_special = any(c in "-_" for c in target_alphabet)
 
+    attempt = 0
     while True:
         candidate_chars: List[str] = []
-        os_bytes = os.urandom(length * 2)
+        os_bytes = os.urandom(length * 3)
+        byte_idx = 0
 
-        for i in range(length):
-            os_byte = os_bytes[i]
-            entropy_byte = seq_digest[i % len(seq_digest)]
-            mixed_val = (os_byte ^ entropy_byte) % alpha_len
-            candidate_chars.append(target_alphabet[mixed_val])
+        while len(candidate_chars) < length:
+            if byte_idx >= len(os_bytes):
+                os_bytes = os.urandom(length * 2)
+                byte_idx = 0
+            os_byte = os_bytes[byte_idx]
+            entropy_byte = seq_digest[(byte_idx + attempt) % len(seq_digest)]
+            byte_idx += 1
+            mixed_byte = os_byte ^ entropy_byte
+            if mixed_byte >= limit:
+                continue
+            candidate_chars.append(target_alphabet[mixed_byte % alpha_len])
 
+        attempt += 1
         secret = "".join(candidate_chars)
 
         if ((not req_lower or any(c.islower() for c in secret))
@@ -327,11 +337,12 @@ def _generate_single_secret_from_digest(
 
 def generate_secure_secret_with_entropy(
     length: int = 32,
-    offline_mode: bool = False,
+    offline_mode: bool = True,
     alphabet: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Generates a cryptographically secure, shell-safe secret perturbed by real physical entropy.
+    Defaults to `offline_mode=True` for strict OpSec (no external network requests).
     """
     if length < 8:
         length = 8
@@ -345,7 +356,7 @@ def generate_secure_secret_with_entropy(
 def generate_secure_secrets_batch(
     length: int = 32,
     count: int = 1,
-    offline_mode: bool = False,
+    offline_mode: bool = True,
     alphabet: Optional[str] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
     """
