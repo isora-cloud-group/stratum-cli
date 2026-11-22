@@ -2,27 +2,22 @@
 Stratum CLI - Platform Health & Status Inspector (Dynamic Topology)
 ===================================================================
 
-Educational Architecture:
---------------------------
-In multi-tenant platforms, service discovery must accommodate elastic workloads.
-Rather than statically declaring every possible tenant tunnel in a hardcoded list,
-this module combines fixed platform infrastructure anchors with dynamic Docker
-name queries (`docker ps --filter`).
-
-Junior Study Note:
-  Static arrays cause "configuration drift" whenever new tenants or tunnels are
-  provisioned. Designing dynamic discovery ensures the observability tool scales
-  linearly without code modifications.
+Discovers core platform containers, `unique-org` gateway components, sovereign
+organization tunnels, `stratum-org` islands (including Valkey 8.1+ and legacy
+nominative cache references), and consumer workloads.
 """
 
 import subprocess
+import sys
 from ..core.docker import is_docker_available, get_container_health
 from ..core.i18n import t
 
 
 BASE_CORE_CONTAINERS = [
     ("DMZ Anchor", "stratum-dmz-anchor"),
+    ("Gateway Cloudflared (unique)", "stratum-gateway-cloudflared"),
     ("Gateway NPM Proxy", "stratum-gateway-npm"),
+    ("Apps Gatekeeper (unique)", "stratum-apps-gatekeeper"),
     ("Database PostgreSQL", "stratum-database-postgres"),
     ("Database MongoDB", "stratum-database-mongodb"),
     ("Database TCP Proxy", "stratum-database-nginx"),
@@ -35,17 +30,17 @@ def discover_active_tunnels():
     seen = set()
     try:
         res = subprocess.run(
-            ["docker", "ps", "-a", "--filter", "name=stratum-tunnel-", "--format", "{{.Names}}"],
+            ["docker", "ps", "-a", "--filter", "name=^/stratum-tunnel-", "--format", "{{.Names}}"],
             capture_output=True,
             text=True,
-            check=False
+            check=False,
         )
         if res.returncode == 0 and res.stdout.strip():
             for name in res.stdout.strip().splitlines():
                 name = name.strip()
                 if name and name not in seen:
                     seen.add(name)
-                    org_slug = name.replace("stratum-tunnel-", "")
+                    org_slug = name.replace("stratum-tunnel-", "", 1)
                     role = f"Sovereign Tunnel ({org_slug.upper()})"
                     tunnels.append((role, name))
     except Exception:
@@ -61,6 +56,7 @@ def classify_org_container_role(container_name: str) -> str:
 
     suffix_map = [
         ("-nginx", "Org Boundary"),
+        ("-valkey", "Org Valkey Cache"),
         ("-redis", "Org Redis Cache"),
         ("-postgres", "Org PostgreSQL"),
         ("-mongodb", "Org MongoDB"),
@@ -79,10 +75,10 @@ def discover_active_organizations():
     seen = set()
     try:
         res = subprocess.run(
-            ["docker", "ps", "-a", "--filter", "name=stratum-org-", "--format", "{{.Names}}"],
+            ["docker", "ps", "-a", "--filter", "name=^/stratum-org-", "--format", "{{.Names}}"],
             capture_output=True,
             text=True,
-            check=False
+            check=False,
         )
         if res.returncode == 0 and res.stdout.strip():
             for name in res.stdout.strip().splitlines():
@@ -102,17 +98,17 @@ def discover_active_workloads():
     seen = set()
     try:
         res = subprocess.run(
-            ["docker", "ps", "-a", "--filter", "name=stratum-app-", "--format", "{{.Names}}"],
+            ["docker", "ps", "-a", "--filter", "name=^/stratum-app-", "--format", "{{.Names}}"],
             capture_output=True,
             text=True,
-            check=False
+            check=False,
         )
         if res.returncode == 0 and res.stdout.strip():
             for name in res.stdout.strip().splitlines():
                 name = name.strip()
-                if name and name not in seen:
+                if name and name not in seen and name != "stratum-apps-gatekeeper":
                     seen.add(name)
-                    clean = name.replace("stratum-app-", "")
+                    clean = name.replace("stratum-app-", "", 1)
                     parts = clean.split("-")
                     if len(parts) >= 2:
                         org = parts[0].upper()
@@ -129,8 +125,8 @@ def discover_active_workloads():
 def show_platform_status():
     """Inspect and report the runtime status of all Stratum-Core components dynamically."""
     if not is_docker_available():
-        print("[-] Error: Docker daemon is not available or not running.")
-        return
+        print("[-] Error: Docker daemon is not available or not running.", file=sys.stderr)
+        sys.exit(1)
 
     print("=" * 80)
     print(t("status_title"))
@@ -138,13 +134,12 @@ def show_platform_status():
     print(f"{t('status_col_role'):<30} | {t('status_col_container'):<34} | {t('status_col_health'):<12}")
     print("-" * 80)
 
-    # Core platform containers + dynamic sovereign tunnels + dynamic boundary proxies
     containers_to_check = (
-        list(BASE_CORE_CONTAINERS[:2])
+        list(BASE_CORE_CONTAINERS[:4])
         + discover_active_tunnels()
         + discover_active_organizations()
         + discover_active_workloads()
-        + list(BASE_CORE_CONTAINERS[2:])
+        + list(BASE_CORE_CONTAINERS[4:])
     )
 
     for role, container in containers_to_check:

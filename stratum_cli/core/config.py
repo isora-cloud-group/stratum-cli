@@ -19,6 +19,7 @@ In multi-tenant platforms, input validation is the primary line of defense again
    temporary staging files, preventing file corruption on process interruption.
 """
 
+import ipaddress
 import json
 import os
 import re
@@ -32,6 +33,16 @@ from .exceptions import ConfigurationError, TenantValidationError
 
 # Runtime CLI override (e.g., passed via `stratum -C /path/to/stratum-core`)
 _OVERRIDE_CORE_PATH: Optional[Path] = None
+
+# Canonical identifier & unique-org contract constants
+CANONICAL_SLUG_REGEX = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+UNIQUE_ORG_UPSTREAM_REGEX = re.compile(r"^app-[a-z0-9][a-z0-9-]{0,48}$")
+ALLOWED_UNIQUE_ORG_PORTS = frozenset({80, 3000, 7867, 8000, 8080})
+
+# Valkey cache image baseline (ADR-0005, BSD-3-Clause)
+DEFAULT_CACHE_IMAGE = "valkey/valkey"
+DEFAULT_CACHE_VERSION = "8.1-alpine"
+DEFAULT_CACHE_DIGEST = "sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc"
 
 # System-reserved database and role names across Mongo & PostgreSQL
 RESERVED_NAMESPACES = {
@@ -336,7 +347,11 @@ def parse_env_file(filepath: Path) -> Dict[str, str]:
                 if "=" in line:
                     key, val = line.split("=", 1)
                     key = key.strip()
-                    val = val.strip().strip("'\"")
+                    val = val.strip()
+                    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                        val = val[1:-1]
+                    elif "#" in val:
+                        val = val.split("#", 1)[0].strip()
                     env_data[key] = val
     except PermissionError:
         raise ConfigurationError(
@@ -391,70 +406,129 @@ def sanitize_input_string(val: str, max_length: int = 64) -> str:
     return sanitized[:max_length]
 
 
+def validate_slug(value: str, field_name: str = "identifier") -> str:
+    """
+    Validates a canonical Stratum organization or project slug against `^[a-z][a-z0-9-]{0,31}$`.
+
+    Security Checks:
+    1. Rejects empty values, null bytes, and path traversal characters (`/`, `\\`, `..`).
+    2. Enforces lowercase DNS-safe canonical slug regex (`^[a-z][a-z0-9-]{0,31}$`).
+    3. Rejects system-reserved namespaces.
+    """
+    if not value or not isinstance(value, str):
+        raise TenantValidationError(f"{field_name.capitalize()} identifier cannot be empty.")
+
+    if "\x00" in value or any(pt in value for pt in ["/", "\\", ".."]):
+        raise TenantValidationError(
+            f"Path traversal or illegal characters detected in {field_name} identifier: '{value}'."
+        )
+
+    clean = value.strip().lower()
+    if not CANONICAL_SLUG_REGEX.match(clean):
+        raise TenantValidationError(
+            f"Invalid {field_name} slug '{value}'. Must match ^[a-z][a-z0-9-]{{0,31}}$ "
+            "(1-32 chars, start with a-z, lowercase alphanumeric and hyphens only)."
+        )
+
+    if clean in RESERVED_NAMESPACES or clean.replace("-", "_") in RESERVED_NAMESPACES:
+        raise TenantValidationError(
+            f"Rejected reserved {field_name} identifier: '{clean}' is a system-reserved namespace."
+        )
+
+    return clean
+
+
 def validate_tenant_identifier(org: str, service: str) -> str:
     """
     Validates and standardizes the tenant namespace pattern: `[org]_[service]`.
 
     Offensive & Defensive Security Checks:
-    1. Rejects path traversal characters (`/`, `\\`, `..`).
-    2. Rejects SQL/JS metacharacters (`'`, `"`, `;`, `--`, `/*`, `$`, `{`, `}`).
+    1. Enforces canonical slug regex `^[a-z][a-z0-9-]{0,31}$` on both `org` and `service`.
+    2. Rejects path traversal (`/`, `\\`, `..`) and SQL/JS metacharacters.
     3. Prevents namespace collision with reserved system databases.
-    4. Enforces the 63-character limit of PostgreSQL identifiers.
-
-    Args:
-        org (str): Organization identifier (e.g. 'sgpt').
-        service (str): Service identifier (e.g. 'overleaf').
-
-    Returns:
-        str: Standardized, validated namespace identifier (e.g., 'sgpt_overleaf').
-
-    Raises:
-        TenantValidationError: If identifiers fail security validation.
+    4. Enforces the 63-character limit of PostgreSQL NAMEDATALEN & MongoDB identifiers.
     """
-    if not org or not isinstance(org, str):
-        raise TenantValidationError("Organization identifier cannot be empty.")
-    if not service or not isinstance(service, str):
-        raise TenantValidationError("Service identifier cannot be empty.")
+    org_slug = validate_slug(org, "organization")
+    svc_slug = validate_slug(service, "service")
 
-    raw_org = org.strip().lower()
-    raw_svc = service.strip().lower()
-
-    if any(pt in raw_org for pt in ["/", "\\", ".."]) or any(pt in raw_svc for pt in ["/", "\\", ".."]):
-        raise TenantValidationError(f"Path traversal characters detected in identifier: '{org}' or '{service}'.")
-
-    if not re.match(r"^[a-z0-9_-]+$", raw_org):
-        raise TenantValidationError(
-            f"Invalid organization identifier: '{org}'. Must contain only alphanumeric characters, hyphens, and underscores."
-        )
-
-    if not re.match(r"^[a-z0-9_-]+$", raw_svc):
-        raise TenantValidationError(
-            f"Invalid service identifier: '{service}'. Must contain only alphanumeric characters, hyphens, and underscores."
-        )
-
-    clean_org = raw_org.replace("-", "_")
-    clean_svc = raw_svc.replace("-", "_")
-
-    if clean_org in RESERVED_NAMESPACES or clean_svc in RESERVED_NAMESPACES:
-        raise TenantValidationError(
-            f"Rejected reserved identifier: '{clean_org}' or '{clean_svc}' is a system-reserved namespace."
-        )
-
+    clean_org = org_slug.replace("-", "_")
+    clean_svc = svc_slug.replace("-", "_")
     db_name = f"{clean_org}_{clean_svc}"
 
-    # PostgreSQL NAMEDATALEN limit is 63 bytes (64 with null terminator)
     if len(db_name) > 63:
         raise TenantValidationError(
             f"Identifier '{db_name}' exceeds the maximum allowed length of 63 characters (length: {len(db_name)})."
         )
 
-    # Database identifiers must start with an alphabetic character or underscore
-    if not clean_org[0].isalpha() and clean_org[0] != '_':
-        raise TenantValidationError(
-            f"Organization identifier '{clean_org}' must start with an alphabetic letter."
-        )
-
     return db_name
+
+
+def validate_unique_org_upstream(upstream: str) -> str:
+    """Validates a unique-org gatekeeper upstream alias against `^app-[a-z0-9][a-z0-9-]{0,48}$`."""
+    if not upstream or not isinstance(upstream, str):
+        raise TenantValidationError("Upstream alias cannot be empty.")
+    clean = upstream.strip().lower()
+    if not UNIQUE_ORG_UPSTREAM_REGEX.match(clean):
+        raise TenantValidationError(
+            f"Invalid unique-org upstream '{upstream}'. Must strictly match ^app-[a-z0-9][a-z0-9-]{{0,48}}$."
+        )
+    return clean
+
+
+def validate_unique_org_port(port: Union[int, str]) -> int:
+    """Validates that a unique-org upstream port belongs to the allowlisted application ports."""
+    try:
+        port_num = int(str(port).strip())
+    except (TypeError, ValueError):
+        raise TenantValidationError(f"Invalid port '{port}'. Must be an integer.")
+    if port_num not in ALLOWED_UNIQUE_ORG_PORTS:
+        allowed_str = ", ".join(str(p) for p in sorted(ALLOWED_UNIQUE_ORG_PORTS))
+        raise TenantValidationError(
+            f"Forbidden unique-org port '{port_num}'. Allowed application ports: {{{allowed_str}}}."
+        )
+    return port_num
+
+
+def validate_cidr(cidr: str) -> str:
+    """Validates an IPv4 or IPv6 CIDR subnet string."""
+    if not cidr or not isinstance(cidr, str):
+        raise TenantValidationError("CIDR subnet cannot be empty.")
+    try:
+        net = ipaddress.ip_network(cidr.strip(), strict=False)
+        return str(net)
+    except ValueError as exc:
+        raise TenantValidationError(f"Invalid CIDR subnet '{cidr}': {exc}")
+
+
+def validate_cache_image(image: str, version: Optional[str] = None) -> Tuple[str, str]:
+    """
+    Validates `STRATUM_CACHE_IMAGE` and version against ADR-0005 (Valkey 8.1+, BSD-3-Clause).
+    Rejects `:latest` tags and source-available Redis images.
+    """
+    if not image or not isinstance(image, str):
+        raise ConfigurationError("STRATUM_CACHE_IMAGE cannot be empty.")
+    raw_image = image.strip()
+    if ":" in raw_image and version is None:
+        repo_part, tag_part = raw_image.rsplit(":", 1)
+    else:
+        repo_part = raw_image
+        tag_part = (version or DEFAULT_CACHE_VERSION).strip()
+
+    repo_lower = repo_part.lower()
+    if repo_lower in ("redis", "library/redis", "docker.io/library/redis") or repo_lower.endswith("/redis"):
+        raise ConfigurationError(
+            f"Unsupported cache image '{image}': Stratum migrated from Redis (RSALv2/SSPLv1) to Valkey "
+            f"('{DEFAULT_CACHE_IMAGE}:{DEFAULT_CACHE_VERSION}', BSD-3-Clause, ADR-0005)."
+        )
+    if "valkey" not in repo_lower:
+        raise ConfigurationError(
+            f"Unsupported cache image '{image}'. Expected '{DEFAULT_CACHE_IMAGE}' (Valkey BSD-3-Clause)."
+        )
+    if not tag_part or tag_part.lower() == "latest":
+        raise ConfigurationError(
+            f"Unpinned ':latest' tag is prohibited for STRATUM_CACHE_IMAGE. Use a pinned version such as '{DEFAULT_CACHE_VERSION}'."
+        )
+    return repo_part, tag_part
 
 def validate_domain(domain: str) -> str:
     """
@@ -565,7 +639,43 @@ def validate_target(target: str) -> str:
             f"Invalid hostname/IP '{host_part}' in target '{target}'."
         )
 
+    # Block cloud metadata / core DMZ pivoting endpoints
+    host_lower = host_part.lower()
+    if host_lower.startswith("169.254.") or host_lower.startswith("stratum-database-") or host_lower.startswith("stratum-gateway-") or host_lower == "stratum-apps-gatekeeper":
+        raise TenantValidationError(
+            f"Forbidden target '{host_part}': cloud metadata and core DMZ infrastructure hosts cannot be exposed as ingress targets."
+        )
+
     return clean_target
+
+
+def resolve_org_template_dir() -> Optional[Path]:
+    """Finds a sibling or nearby `stratum-org` template repository if available."""
+    candidates: List[Path] = []
+    try:
+        core_root = find_stratum_root()
+        candidates.append((core_root.parent / "stratum-org").resolve())
+    except Exception:
+        pass
+
+    try:
+        package_file = Path(__file__).resolve()
+        for parent_depth in (3, 2):
+            if len(package_file.parents) > parent_depth:
+                candidates.append((package_file.parents[parent_depth] / "stratum-org").resolve())
+    except Exception:
+        pass
+
+    cwd = Path.cwd().resolve()
+    candidates.extend([
+        (cwd / "stratum-org").resolve(),
+        (cwd.parent / "stratum-org").resolve(),
+    ])
+
+    for candidate in candidates:
+        if is_valid_org_dir(candidate):
+            return candidate
+    return None
 
 
 def is_valid_org_dir(candidate: Path) -> bool:
@@ -604,6 +714,8 @@ def resolve_org_dir(org: str, explicit_path: Optional[Union[str, Path]] = None) 
         Tuple[Path, str]: The resolved Path and a string describing the resolution source.
     """
     clean_org = org.strip()
+    if "\x00" in clean_org or any(pt in clean_org for pt in ("/", "\\", "..")):
+        raise TenantValidationError(f"Path traversal detected in organization identifier: '{org}'.")
     clean_org_lower = clean_org.lower()
     clean_org_upper = clean_org.upper()
 
@@ -656,19 +768,20 @@ def resolve_org_dir(org: str, explicit_path: Optional[Union[str, Path]] = None) 
             if is_valid_org_dir(candidate_direct):
                 return candidate_direct.resolve(), "production_convention_direct"
 
-    # 4. Sibling repository auto-discovery
-    # Check sibling to stratum-core root: <parent>/stratum-org
+    # Check sibling with org name: <parent>/<org>/stratum-org and <parent>/stratum-orgs/<org>/stratum-org
     try:
         core_root = find_stratum_root()
-        sibling_candidate = (core_root.parent / "stratum-org").resolve()
-        if is_valid_org_dir(sibling_candidate):
-            return sibling_candidate, "sibling_auto_discovery"
-        
-        # Check sibling with org name: <parent>/<org>/stratum-org
         for org_name in [clean_org_upper, clean_org, clean_org_lower]:
             sub_sibling = (core_root.parent / org_name / "stratum-org").resolve()
             if is_valid_org_dir(sub_sibling):
                 return sub_sibling, "sibling_org_subdirectory"
+            orgs_sub = (core_root.parent / "stratum-orgs" / org_name / "stratum-org").resolve()
+            if is_valid_org_dir(orgs_sub):
+                return orgs_sub, "sibling_orgs_subdirectory"
+
+        sibling_candidate = (core_root.parent / "stratum-org").resolve()
+        if is_valid_org_dir(sibling_candidate):
+            return sibling_candidate, "sibling_auto_discovery"
     except Exception:
         pass
 

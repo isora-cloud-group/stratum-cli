@@ -1,38 +1,33 @@
 """
-Stratum CLI - Organization Ingress Route Controller
-===================================================
+Stratum CLI - Organization Ingress Route & Unique-Org Gatekeeper Controller
+===========================================================================
 
-Educational Architectural Overview:
------------------------------------
-Stratum-Org functions as a sovereign Layer 7 boundary router for each tenant.
-Instead of modifying the central platform gateway or core Docker Compose files,
-ingress routing is managed purely declaratively within the organization's island
-via modular virtual host definitions (`nginx/conf.d/*.conf`).
-
-Junior Study Note:
-  Nginx configuration updates in production must be atomic. Creating a backup
-  prior to file changes and testing configuration syntax inside the running
-  container (`docker exec <container> nginx -t`) BEFORE triggering a hot-reload
-  (`nginx -s reload`) prevents invalid syntax from breaking active traffic.
-  If syntax testing fails, automatic rollback restores the prior state cleanly.
+Manages declarative Layer 7 Nginx virtual hosts (`stratum-org/nginx/conf.d/*.conf`)
+with atomic `nginx -t` validation + rollback + `nginx -s reload`, Nextcloud
+`notify_push` (`/push`) WebSocket routing, and `unique-org` gatekeeper header
+validation (`X-Stratum-Upstream: app-<project>`, `X-Stratum-Port`).
 """
 
-import os
+import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..core.config import (
     resolve_org_dir,
     sanitize_input_string,
+    validate_cidr,
     validate_domain,
+    validate_slug,
     validate_target,
-    validate_tenant_identifier,
+    validate_unique_org_port,
+    validate_unique_org_upstream,
 )
-from ..core.docker import exec_in_container, is_container_running
-from ..core.exceptions import ConfigurationError, DockerExecutionError, TenantValidationError
+from ..core.docker import exec_in_container, is_container_running, is_docker_available
+from ..core.exceptions import ConfigurationError, StratumError, TenantValidationError
 from ..core.i18n import t
 
 
@@ -48,7 +43,9 @@ def _generate_nginx_vhost_config(
     domain: str,
     target: str,
     websocket: bool = True,
-    max_body: str = "100M"
+    max_body: str = "100M",
+    push_target: Optional[str] = None,
+    ingress_subnet: Optional[str] = None,
 ) -> str:
     """
     Renders a hardened, production-ready Nginx server block configuration.
@@ -62,7 +59,7 @@ def _generate_nginx_vhost_config(
     clean_service = service.strip().lower()
     var_safe_service = re.sub(r"[^a-zA-Z0-9_]", "_", clean_service)
     safe_max_body = max_body if re.match(r"^[0-9]+[kKmMgG]?$", str(max_body).strip()) else "100M"
-    
+
     timeout_val = "3600s" if websocket else "60s"
     ws_block = ""
     if websocket:
@@ -70,6 +67,39 @@ def _generate_nginx_vhost_config(
         # WebSocket Upgrade Protocol Mapping
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
+"""
+
+    acl_block = ""
+    if ingress_subnet:
+        acl_block = f"""
+    # Ingress Subnet Restriction (CON-01: allow only tenant ingress bridge)
+    allow {ingress_subnet};
+    deny all;
+"""
+
+    push_var_line = ""
+    push_location_block = ""
+    if push_target:
+        push_var_line = f'\n    set $upstream_{var_safe_service}_push "{push_target}";'
+        push_location_block = f"""
+    # Nextcloud notify_push WebSocket Subroute
+    location /push {{
+        rewrite ^/push/?(.*)$ /$1 break;
+        proxy_pass http://$upstream_{var_safe_service}_push;
+        proxy_http_version 1.1;
+
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+        proxy_buffering off;
+    }}
 """
 
     return f"""# ============================================================================
@@ -84,13 +114,13 @@ def _generate_nginx_vhost_config(
 server {{
     listen 80;
     server_name {domain};
-
+{acl_block}
     # Upstream Target (dynamically resolved via Docker DNS inherited from http context)
-    set $upstream_{var_safe_service} "{target}";
+    set $upstream_{var_safe_service} "{target}";{push_var_line}
 
     # Request Buffer & Upload Limits
     client_max_body_size {safe_max_body};
-
+{push_location_block}
     # Reverse Proxy Forwarding
     location / {{
         proxy_pass http://$upstream_{var_safe_service};
@@ -112,22 +142,15 @@ server {{
 
 
 def _test_and_reload_nginx(container_name: str) -> Tuple[bool, str]:
-    """
-    Executes syntax validation and zero-downtime hot reload on the target Nginx container.
-
-    Returns:
-        Tuple[bool, str]: (Success boolean, Status/Error message string).
-    """
+    """Executes syntax validation and zero-downtime hot reload on the target Nginx container."""
     if not is_container_running(container_name):
         return False, "container_not_running"
 
-    # 1. Test configuration syntax
     code, stdout, stderr = exec_in_container(container_name, ["nginx", "-t"])
     if code != 0:
         err_msg = stderr.strip() or stdout.strip() or "Syntax test failed"
         return False, err_msg
 
-    # 2. Hot-reload configuration without downtime
     code, stdout, stderr = exec_in_container(container_name, ["nginx", "-s", "reload"])
     if code != 0:
         err_msg = stderr.strip() or stdout.strip() or "Reload signal failed"
@@ -145,34 +168,20 @@ def add_route(
     max_body: str = "100M",
     org_dir: Optional[str] = None,
     no_reload: bool = False,
-    interactive: bool = True
+    interactive: bool = True,
+    push_target: Optional[str] = None,
+    ingress_subnet: Optional[str] = None,
 ) -> None:
     """
     Provisions or updates a modular virtual host route in `stratum-org/nginx/conf.d/<service>.conf`.
-
-    Args:
-        org: Organization identifier (e.g., 'ICG', 'SGPT').
-        service: Service identifier (e.g., 'overleaf', 'nextcloud').
-        domain: Hostname / FQDN (e.g., 'latex.icg.com').
-        target: Internal Docker upstream host:port (e.g., 'overleaf:80').
-        websocket: Enable WebSocket upgrade forwarding headers.
-        max_body: Maximum client body size (default: '100M').
-        org_dir: Explicit path to stratum-org repository.
-        no_reload: If True, skips testing and reloading Nginx.
-        interactive: If True and arguments are missing, prompts the user.
     """
-    # 1. Validate identifiers
-    clean_org = re.sub(r"[^a-zA-Z0-9_-]", "", org.strip())
-    clean_service = re.sub(r"[^a-zA-Z0-9_-]", "", service.strip().lower())
-
-    if not clean_org:
-        print("[-] Error: Organization identifier cannot be empty.", file=sys.stderr)
-        sys.exit(1)
-    if not clean_service:
-        print("[-] Error: Service identifier cannot be empty.", file=sys.stderr)
+    try:
+        clean_org = validate_slug(org, "organization")
+        clean_service = validate_slug(service, "service")
+    except TenantValidationError as exc:
+        print(f"[-] Validation Error: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    # 2. Resolve Organization Island directory
     resolved_org_dir, source = resolve_org_dir(clean_org, org_dir)
     conf_d = resolved_org_dir / "nginx" / "conf.d"
 
@@ -180,16 +189,15 @@ def add_route(
         print(
             f"[-] Error: Could not locate organization directory for '{clean_org}'.\n"
             f"    Inspected candidate: '{resolved_org_dir}' (source: {source})\n"
-            f"    Please specify the exact path using --org-dir <path> or configure with:\n"
-            f"    stratum config set org_dir_{clean_org.lower()} /path/to/stratum-org",
-            file=sys.stderr
+            f"    Please specify the exact path using --org-dir <path> or initialize with:\n"
+            f"    stratum org create {clean_org} --org-dir /path/to/stratum-org",
+            file=sys.stderr,
         )
         sys.exit(1)
 
-    # 3. Interactive prompt for domain and target if not provided
     if not domain:
         if interactive and sys.stdin.isatty():
-            default_domain = f"{clean_service}.{clean_org.lower()}.local"
+            default_domain = f"{clean_service}.{clean_org}.local"
             prompt_str = f"Enter domain for service '{clean_service}' [{default_domain}]: "
             user_domain = input(prompt_str).strip()
             domain = user_domain if user_domain else default_domain
@@ -204,20 +212,20 @@ def add_route(
             user_target = input(prompt_str).strip()
             target = user_target if user_target else default_target
         else:
-            default_target = f"{clean_service}:80"
-            target = default_target
+            target = f"{clean_service}:80"
 
-    # 4. Strict security validation
     try:
         clean_domain = validate_domain(domain)
         clean_target = validate_target(target)
+        clean_push_target = validate_target(push_target) if push_target else None
+        clean_ingress_subnet = validate_cidr(ingress_subnet) if ingress_subnet else None
     except TenantValidationError as e:
         print(f"[-] Validation Error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    clean_max_body = sanitize_input_string(max_body, max_length=16) or "100M"
+    raw_max_body = sanitize_input_string(max_body, max_length=16) or "100M"
+    safe_max_body = raw_max_body if re.match(r"^[0-9]+[kKmMgG]?$", raw_max_body) else "100M"
 
-    # 5. Prepare configuration content and target path
     conf_d.mkdir(parents=True, exist_ok=True)
     target_conf_file = conf_d / f"{clean_service}.conf"
     backup_file = conf_d / f"{clean_service}.conf.bak"
@@ -228,20 +236,19 @@ def add_route(
         domain=clean_domain,
         target=clean_target,
         websocket=websocket,
-        max_body=clean_max_body
+        max_body=safe_max_body,
+        push_target=clean_push_target,
+        ingress_subnet=clean_ingress_subnet,
     )
 
-    # Backup existing configuration if present for atomic rollback
     had_prior_file = target_conf_file.exists()
     if had_prior_file:
         shutil.copy2(target_conf_file, backup_file)
 
     try:
-        # Write new configuration
         with open(target_conf_file, "w", encoding="utf-8", newline="\n") as f:
             f.write(vhost_content)
 
-        # 6. Validate & Reload in container with atomic rollback
         container_name = _get_nginx_container_name(clean_org)
         reload_status = "skipped_no_reload" if no_reload else "pending"
 
@@ -249,32 +256,29 @@ def add_route(
             success, msg = _test_and_reload_nginx(container_name)
             if success:
                 reload_status = "active_reloaded"
-                if backup_file.exists():
-                    backup_file.unlink()
+                backup_file.unlink(missing_ok=True)
             elif msg == "container_not_running":
                 reload_status = "saved_container_offline"
-                if backup_file.exists():
-                    backup_file.unlink()
+                backup_file.unlink(missing_ok=True)
             else:
-                # Syntax error! Execute rollback
                 print(f"[-] Nginx Syntax Validation Failed inside container '{container_name}':", file=sys.stderr)
                 print(f"    {msg}", file=sys.stderr)
                 print("[-] Initiating automatic atomic rollback...", file=sys.stderr)
-                if had_prior_file:
+                if had_prior_file and backup_file.exists():
                     shutil.move(backup_file, target_conf_file)
                 else:
                     target_conf_file.unlink(missing_ok=True)
-                    if backup_file.exists():
-                        backup_file.unlink()
+                    backup_file.unlink(missing_ok=True)
                 print("[-] Rollback complete. Prior state restored.", file=sys.stderr)
                 sys.exit(1)
+        else:
+            backup_file.unlink(missing_ok=True)
 
     except Exception as e:
         if backup_file.exists():
             shutil.move(backup_file, target_conf_file)
         raise ConfigurationError(f"Failed to write route configuration: {e}")
 
-    # 7. Format success output
     print("=" * 80)
     print(t("route_success_title"))
     print("=" * 80)
@@ -282,31 +286,34 @@ def add_route(
     print(f"  Service ............ : {clean_service}")
     print(f"  Domain ............. : {clean_domain}")
     print(f"  Target Upstream .... : {clean_target}")
+    if clean_push_target:
+        print(f"  Push Target (/push)  : {clean_push_target}")
+    if clean_ingress_subnet:
+        print(f"  Allowed Ingress CIDR : {clean_ingress_subnet}")
     print(f"  WebSocket Forwarding : {'Enabled' if websocket else 'Disabled'}")
-    print(f"  Max Body Size ...... : {clean_max_body}")
+    print(f"  Max Body Size ...... : {safe_max_body}")
     print(f"  Configuration File . : {target_conf_file}")
     print(f"  Island Directory ... : {resolved_org_dir} ({source})")
     print("-" * 80)
 
     if reload_status == "active_reloaded":
-        print(f"  Status ............. : [PASS] Nginx configuration verified and reloaded (zero downtime)")
+        print("  Status ............. : [PASS] Nginx configuration verified and reloaded (zero downtime)")
     elif reload_status == "saved_container_offline":
         print(f"  Status ............. : [SAVED] Route saved. Container '{container_name}' is offline.")
-        print(f"                        Route will activate automatically when stratum-org boots.")
+        print("                        Route will activate automatically when stratum-org boots.")
     else:
-        print(f"  Status ............. : [SAVED] Route saved (--no-reload specified).")
+        print("  Status ............. : [SAVED] Route saved (--no-reload specified).")
     print("=" * 80)
 
 
 def list_routes(org: str, org_dir: Optional[str] = None) -> None:
-    """
-    Displays an inventory table of all active virtual host routes in `stratum-org`.
+    """Displays an inventory table of all active virtual host routes in `stratum-org`."""
+    try:
+        clean_org = validate_slug(org, "organization")
+    except TenantValidationError as exc:
+        print(f"[-] Validation Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
-    Args:
-        org: Organization identifier.
-        org_dir: Optional explicit path to stratum-org repository.
-    """
-    clean_org = re.sub(r"[^a-zA-Z0-9_-]", "", org.strip())
     resolved_org_dir, source = resolve_org_dir(clean_org, org_dir)
     conf_d = resolved_org_dir / "nginx" / "conf.d"
 
@@ -314,7 +321,7 @@ def list_routes(org: str, org_dir: Optional[str] = None) -> None:
     print(f" STRATUM-ORG INGRESS ROUTES: {clean_org.upper()}")
     print("=" * 80)
     print(f"  Island Directory: {resolved_org_dir} (source: {source})")
-    
+
     container_name = _get_nginx_container_name(clean_org)
     running = is_container_running(container_name)
     print(f"  Boundary Router : {container_name} [{'ONLINE' if running else 'OFFLINE'}]")
@@ -332,7 +339,7 @@ def list_routes(org: str, org_dir: Optional[str] = None) -> None:
         return
 
     header_fmt = "  {:<16} {:<28} {:<22} {:<10}"
-    row_fmt    = "  {:<16} {:<28} {:<22} {:<10}"
+    row_fmt = "  {:<16} {:<28} {:<22} {:<10}"
     print(header_fmt.format("SERVICE", "DOMAIN", "TARGET UPSTREAM", "STATUS"))
     print("  " + "-" * 76)
 
@@ -345,10 +352,8 @@ def list_routes(org: str, org_dir: Optional[str] = None) -> None:
             server_name_match = re.search(r"server_name\s+([^;]+);", content)
             if server_name_match:
                 domain = server_name_match.group(1).strip()
-            
+
             target_match = re.search(r'set\s+\$upstream_[a-zA-Z0-9_]+\s+"([^"]+)";', content)
-            if not target_match:
-                target_match = re.search(r"proxy_pass\s+http://\$upstream_[a-zA-Z0-9_]+;", content)
             if target_match and target_match.lastindex:
                 target = target_match.group(1).strip()
             elif "proxy_pass" in content:
@@ -368,21 +373,17 @@ def remove_route(
     org: str,
     service: str,
     org_dir: Optional[str] = None,
-    no_reload: bool = False
+    no_reload: bool = False,
 ) -> None:
-    """
-    Deletes an existing virtual host route and reloads the Nginx boundary router.
+    """Deletes an existing virtual host route and reloads the Nginx boundary router."""
+    try:
+        clean_org = validate_slug(org, "organization")
+        clean_service = validate_slug(service, "service")
+    except TenantValidationError as exc:
+        print(f"[-] Validation Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
-    Args:
-        org: Organization identifier.
-        service: Service identifier.
-        org_dir: Optional explicit path.
-        no_reload: If True, skips reloading Nginx.
-    """
-    clean_org = re.sub(r"[^a-zA-Z0-9_-]", "", org.strip())
-    clean_service = re.sub(r"[^a-zA-Z0-9_-]", "", service.strip().lower())
-
-    resolved_org_dir, source = resolve_org_dir(clean_org, org_dir)
+    resolved_org_dir, _ = resolve_org_dir(clean_org, org_dir)
     conf_d = resolved_org_dir / "nginx" / "conf.d"
     target_conf = conf_d / f"{clean_service}.conf"
 
@@ -394,36 +395,39 @@ def remove_route(
     shutil.move(target_conf, backup_temp)
 
     container_name = _get_nginx_container_name(clean_org)
-    if not no_reload and is_container_running(container_name):
-        success, msg = _test_and_reload_nginx(container_name)
-        if not success:
-            print(f"[-] Nginx validation failed after route removal. Restoring file...", file=sys.stderr)
-            shutil.move(backup_temp, target_conf)
-            print(f"[-] Error: {msg}", file=sys.stderr)
-            sys.exit(1)
+    reload_msg = "Skipped (--no-reload)"
+    if not no_reload:
+        if is_container_running(container_name):
+            success, msg = _test_and_reload_nginx(container_name)
+            if not success:
+                print("[-] Nginx validation failed after route removal. Restoring file...", file=sys.stderr)
+                shutil.move(backup_temp, target_conf)
+                print(f"[-] Error: {msg}", file=sys.stderr)
+                sys.exit(1)
+            reload_msg = "Reloaded successfully"
+        else:
+            reload_msg = f"Container '{container_name}' offline (reload not needed)"
 
-    if backup_temp.exists():
-        backup_temp.unlink()
+    backup_temp.unlink(missing_ok=True)
 
     print("=" * 80)
-    print(f"[+] STRATUM INGRESS ROUTE REMOVED")
+    print("[+] STRATUM INGRESS ROUTE REMOVED")
     print("=" * 80)
     print(f"  Organization ....... : {clean_org.upper()}")
     print(f"  Service ............ : {clean_service}")
     print(f"  Removed File ....... : {target_conf}")
-    print(f"  Nginx Reload ....... : {'Reloaded successfully' if not no_reload else 'Skipped'}")
+    print(f"  Nginx Reload ....... : {reload_msg}")
     print("=" * 80)
 
 
 def reload_routes(org: str, org_dir: Optional[str] = None) -> None:
-    """
-    Tests Nginx syntax and triggers a zero-downtime hot reload for the organization.
+    """Tests Nginx syntax and triggers a zero-downtime hot reload for the organization."""
+    try:
+        clean_org = validate_slug(org, "organization")
+    except TenantValidationError as exc:
+        print(f"[-] Validation Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
-    Args:
-        org: Organization identifier.
-        org_dir: Optional explicit path.
-    """
-    clean_org = re.sub(r"[^a-zA-Z0-9_-]", "", org.strip())
     resolved_org_dir, source = resolve_org_dir(clean_org, org_dir)
     container_name = _get_nginx_container_name(clean_org)
 
@@ -446,3 +450,111 @@ def reload_routes(org: str, org_dir: Optional[str] = None) -> None:
         print(f"[-] [FAIL] Nginx reload error:\n    {msg}", file=sys.stderr)
         sys.exit(1)
     print("=" * 80)
+
+
+def _discover_stratum_applications_aliases() -> Tuple[bool, Set[str]]:
+    """Inspects `stratum_applications` network and returns (network_exists, set_of_aliases)."""
+    if not is_docker_available():
+        return False, set()
+    res = subprocess.run(
+        ["docker", "network", "inspect", "stratum_applications"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return False, set()
+    try:
+        data = json.loads(res.stdout)
+        net_obj = data[0] if isinstance(data, list) and data else data
+        containers = net_obj.get("Containers", {}) or {}
+        aliases: Set[str] = set()
+        for cid, cinfo in containers.items():
+            cname = str(cinfo.get("Name", "")).strip()
+            if cname:
+                aliases.add(cname)
+            insp = subprocess.run(
+                ["docker", "inspect", cid],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if insp.returncode == 0 and insp.stdout.strip():
+                cdata = json.loads(insp.stdout)
+                cobj = cdata[0] if isinstance(cdata, list) and cdata else cdata
+                nets = (cobj.get("NetworkSettings", {}) or {}).get("Networks", {}) or {}
+                app_net = nets.get("stratum_applications", {}) or {}
+                for alias in app_net.get("Aliases") or []:
+                    aliases.add(str(alias).strip())
+        return True, aliases
+    except Exception:
+        return True, set()
+
+
+def unique_org_route(
+    project: str,
+    port: int = 80,
+    domain: Optional[str] = None,
+    check: bool = False,
+) -> Dict[str, str]:
+    """
+    Validates `unique-org` gatekeeper upstream (`app-<project>`) and port allowlist,
+    optionally checks registration in `stratum_applications`, and prints the exact
+    Nginx Proxy Manager (NPM) Custom Nginx Configuration snippet.
+    """
+    try:
+        clean_project = validate_slug(project, "project")
+        upstream = validate_unique_org_upstream(f"app-{clean_project}")
+        valid_port = validate_unique_org_port(port)
+        clean_domain = validate_domain(domain) if domain else None
+    except StratumError as err:
+        print(f"[-] Error: {err.message}", file=sys.stderr)
+        sys.exit(err.exit_code)
+
+    alias_status = "not_checked"
+    if check:
+        net_exists, aliases = _discover_stratum_applications_aliases()
+        if not net_exists:
+            print(
+                "[-] [FAIL] Network 'stratum_applications' is not active or Docker is unavailable.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if upstream not in aliases:
+            print(
+                f"[-] [FAIL] Upstream alias '{upstream}' was NOT found on 'stratum_applications'. "
+                f"Active aliases: {sorted(aliases)}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        alias_status = "verified"
+
+    snippet = (
+        f'proxy_set_header X-Stratum-Upstream "{upstream}";\n'
+        f'proxy_set_header X-Stratum-Port "{valid_port}";'
+    )
+
+    print("=" * 80)
+    print(" STRATUM UNIQUE-ORG GATEKEEPER ROUTE CONFIGURATION (NPM)")
+    print("=" * 80)
+    if clean_domain:
+        print(f"  Domain Name ........ : {clean_domain}")
+    print("  Forward Hostname ... : stratum-apps-gatekeeper")
+    print("  Forward Port ....... : 8080")
+    print(f"  Upstream Alias ..... : {upstream}")
+    print(f"  Upstream Port ...... : {valid_port}")
+    if check:
+        print(f"  Network Alias Check  : [PASS] '{upstream}' verified on stratum_applications")
+    print("-" * 80)
+    print("  Paste into NPM -> Proxy Host -> Advanced -> Custom Nginx Configuration:")
+    print("")
+    print(snippet)
+    print("=" * 80)
+
+    return {
+        "upstream": upstream,
+        "port": str(valid_port),
+        "domain": clean_domain or "",
+        "alias_status": alias_status,
+        "snippet": snippet,
+    }
