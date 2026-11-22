@@ -198,7 +198,8 @@ def build_parser() -> argparse.ArgumentParser:
     # 6. STATUS & DIAGNOSTICS ('stratum status', 'stratum doctor')
     # =========================================================================
     subparsers.add_parser("status", help=t("cmd_status"))
-    subparsers.add_parser("doctor", help=t("cmd_doctor"))
+    doc_parser = subparsers.add_parser("doctor", help=t("cmd_doctor"))
+    doc_parser.add_argument("--live-probes", action="store_true", help=t("arg_live_probes"))
 
     # =========================================================================
     # 7. CRYPTOGRAPHIC SECRETS & PASSWORDS ('stratum secret')
@@ -340,7 +341,7 @@ def main():
         elif args.command == "status":
             show_platform_status()
         elif args.command == "doctor":
-            run_diagnostics()
+            run_diagnostics(live_probes=args.live_probes)
         elif args.command == "secret":
             effective_offline = True if (args.offline or not getattr(args, "atmospheric", False)) else False
             generate_secrets_command(
