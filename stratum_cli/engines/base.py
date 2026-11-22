@@ -15,7 +15,7 @@ To make `stratum-cli` easily extensible by developers:
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Optional, Type
+from typing import Any, Callable, Dict, Optional, Type
 
 
 @dataclass
@@ -31,6 +31,7 @@ class ProvisioningResult:
     boundary_port: int
     connection_uri: str
     env_snippet: str
+    status: str = "created"
 
 
 class BaseDatabaseEngine(ABC):
@@ -56,7 +57,15 @@ class BaseDatabaseEngine(ABC):
         pass
 
     @abstractmethod
-    def provision(self, org: str, service: str, password: Optional[str] = None) -> ProvisioningResult:
+    def provision(
+        self,
+        org: str,
+        service: str,
+        password: Optional[str] = None,
+        rotate_password: bool = False,
+        with_db_admin: bool = False,
+        dry_run: bool = False,
+    ) -> ProvisioningResult:
         """
         Creates an isolated database, dedicated tenant user, and assigns permissions.
 
@@ -64,11 +73,49 @@ class BaseDatabaseEngine(ABC):
             org (str): Organization identifier.
             service (str): Service name.
             password (Optional[str]): Explicit password or None to auto-generate.
+            rotate_password (bool): When True, rotates an existing tenant user's password.
+            with_db_admin (bool): Engine-specific elevated database management role flag.
+            dry_run (bool): When True, validates inputs and plans actions without mutating state.
 
         Returns:
             ProvisioningResult: Data object containing credentials and connection parameters.
         """
         pass
+
+    def drop(self, org: str, service: str, dry_run: bool = False) -> Dict[str, Any]:
+        """
+        Drops an isolated tenant database and dedicated tenant role/user.
+
+        Args:
+            org (str): Organization identifier.
+            service (str): Service name.
+            dry_run (bool): When True, validates and reports planned drop without executing.
+
+        Returns:
+            Dict[str, Any]: Structured metadata describing the deprovisioning result.
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} does not implement drop().")
+
+    def rotate_password(
+        self,
+        org: str,
+        service: str,
+        password: Optional[str] = None,
+        dry_run: bool = False,
+    ) -> ProvisioningResult:
+        """
+        Rotates credentials for an existing isolated tenant user/role.
+
+        Args:
+            org (str): Organization identifier.
+            service (str): Service name.
+            password (Optional[str]): Explicit password or None to auto-generate.
+            dry_run (bool): When True, validates and plans rotation without executing.
+
+        Returns:
+            ProvisioningResult: Updated credentials and connection parameters.
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} does not implement rotate_password().")
 
     @abstractmethod
     def backup(self, org: str, service: str, output_dir: Path) -> Path:
