@@ -510,6 +510,44 @@ def run_diagnostics(live_probes: bool = False) -> None:
                 else:
                     record_fail(f"Standalone bridge '{st_name}' has enable_icc='{st_icc}' (expected 'false').")
 
+        # Dedicated NPM admin-bind bridge (non-internal solely for loopback/Tailscale :81)
+        npm_admin_net_name = os.environ.get("STRATUM_NPM_ADMIN_NETWORK", "").strip()
+        if not npm_admin_net_name and root:
+            gw_env_file = root / "gateway" / ".env"
+            if gw_env_file.is_file():
+                try:
+                    gw_cfg = parse_env_file(gw_env_file)
+                    npm_admin_net_name = gw_cfg.get("STRATUM_NPM_ADMIN_NETWORK", "").strip()
+                except Exception:
+                    pass
+        if not npm_admin_net_name:
+            npm_admin_net_name = "stratum_npm_admin_local"
+
+        if npm_admin_net_name in all_nets:
+            for admin_net in _docker_inspect_json("network", [npm_admin_net_name]):
+                opts = admin_net.get("Options", {}) or {}
+                icc = str(opts.get("com.docker.network.bridge.enable_icc", "")).lower()
+                masq = str(opts.get("com.docker.network.bridge.enable_ip_masquerade", "")).lower()
+                members = [
+                    str(cinfo.get("Name", "")).lstrip("/")
+                    for cinfo in (admin_net.get("Containers", {}) or {}).values()
+                ]
+                non_npm = [m for m in members if m != "stratum-gateway-npm" and "npm" not in m.lower()]
+                if icc != "false":
+                    record_fail(f"NPM admin bridge '{npm_admin_net_name}' has enable_icc='{icc}' (expected 'false').")
+                elif masq != "false":
+                    record_fail(
+                        f"NPM admin bridge '{npm_admin_net_name}' has enable_ip_masquerade='{masq}' (expected 'false')."
+                    )
+                elif non_npm:
+                    record_fail(
+                        f"NPM admin bridge '{npm_admin_net_name}' contains unexpected non-NPM container(s): {non_npm}."
+                    )
+                else:
+                    record_pass(
+                        f"NPM admin bridge '{npm_admin_net_name}' enforces enable_icc=false, enable_ip_masquerade=false, NPM-only ({len(members)} member)."
+                    )
+
         # Running containers inspect
         running_ids = _list_docker_names("ps", ["-q"])
         running_containers = _docker_inspect_json("inspect", running_ids)
