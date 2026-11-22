@@ -249,6 +249,8 @@ class TestDoctorDiagnostics(unittest.TestCase):
                 self.assertIn("[PASS]", output)
                 self.assertNotIn("[FAIL]", output)
                 self.assertIn("0 failed", output)
+                sub_cmds = [call.args[0] for call in mock_sub.call_args_list if call.args]
+                self.assertIn(["docker", "container", "inspect", "g1", "g2", "gk", "a1"], sub_cmds)
 
     def test_npm_admin_bind_env_fallback_and_standalone_local_network(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
