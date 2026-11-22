@@ -333,7 +333,7 @@ def _list_docker_names(resource_type: str, args: List[str]) -> List[str]:
 
 
 def _discover_env_files(root: Path) -> List[Path]:
-    env_paths: List[Path] = [root / comp / ".env" for comp in ("dmz", "gateway", "database")]
+    env_paths: List[Path] = [root / comp / ".env" for comp in ("dmz", "gateway", "database", "applications")]
     if root and root.parent.exists():
         for sibling in root.parent.iterdir():
             if sibling.is_dir() and (sibling.name.startswith("stratum-") or sibling.name.endswith("-stratum")):
@@ -608,6 +608,39 @@ def run_diagnostics(live_probes: bool = False) -> None:
                     record_pass(f"Network 'stratum_gateway_internal' cardinality <= 2 ({len(gw_members)}).")
                 else:
                     record_fail(f"Network 'stratum_gateway_internal' has {len(gw_members)} members (expected <= 2): {gw_members}.")
+
+        # Unique-org startup order check: DMZ -> gateway -> applications -> apps
+        has_apps_net = "stratum_applications" in net_by_name
+        has_gk = "stratum-apps-gatekeeper" in running_names
+        has_gw = "stratum-gateway-npm" in running_names and "stratum_gateway_internal" in net_by_name
+        has_dmz = "stratum_dmz" in net_by_name and bool(net_by_name["stratum_dmz"].get("Internal", False))
+        uorg_app_containers = [
+            str(c.get("Name", "")).lstrip("/")
+            for c in running_containers
+            if str(c.get("Name", "")).lstrip("/") != "stratum-apps-gatekeeper"
+            and "stratum_applications" in ((c.get("NetworkSettings", {}) or {}).get("Networks", {}) or {})
+        ]
+        if unique_org_active or has_apps_net or has_gk or uorg_app_containers:
+            missing_upstream: List[str] = []
+            if not has_dmz:
+                missing_upstream.append("dmz (stratum_dmz)")
+            if (has_apps_net or has_gk or uorg_app_containers) and not has_gw:
+                missing_upstream.append("gateway (stratum-gateway-npm / stratum_gateway_internal)")
+            if uorg_app_containers and not (has_apps_net and has_gk):
+                missing_upstream.append("applications (stratum-apps-gatekeeper / stratum_applications)")
+            if missing_upstream:
+                record_fail(
+                    "Unique-org startup order violation (expected DMZ -> gateway -> applications -> apps): missing "
+                    + ", ".join(missing_upstream)
+                    + "."
+                )
+            elif has_apps_net and has_gk:
+                if uorg_app_containers:
+                    record_pass(
+                        f"Unique-org startup order verified: DMZ -> gateway -> applications -> apps ({len(uorg_app_containers)} app container(s))."
+                    )
+                else:
+                    record_pass("Unique-org startup order verified: DMZ -> gateway -> applications (ready for apps).")
 
         # stratum_outbound inspection
         if "stratum_outbound" in all_nets:

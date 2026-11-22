@@ -362,6 +362,48 @@ class TestDoctorDiagnostics(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 1)
                 self.assertIn("enable_ip_masquerade='true'", buf_bad.getvalue())
 
+    def test_unique_org_startup_order_violation_fails(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "dmz").mkdir()
+            (root / "dmz" / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+            (root / "database").mkdir()
+            (root / "database" / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+            bk_dir = root / "backups"
+            bk_dir.mkdir()
+
+            # stratum_applications + app running WITHOUT gateway/NPM -> FAIL startup order
+            net_names = "stratum_dmz\nstratum_applications\n"
+            nets_json = json.dumps([
+                {"Name": "stratum_dmz", "Internal": True, "Containers": {}},
+                {"Name": "stratum_applications", "Internal": True, "Containers": {"a1": {"Name": "stratum-app-python"}}},
+            ])
+            ps_ids = "a1\n"
+            containers_json = json.dumps([{
+                "Name": "/stratum-app-python",
+                "Config": {"Image": "stratum-python:3.12-slim", "Labels": {"com.stratum-core.scenario": "unique-org"}},
+                "NetworkSettings": {"Ports": {}, "Networks": {"stratum_applications": {}}},
+            }])
+
+            with patch("stratum_cli.commands.doctor.is_docker_available", return_value=True), \
+                 patch("stratum_cli.commands.doctor.resolve_stratum_root_with_source", return_value=(root, "test")), \
+                 patch("stratum_cli.commands.doctor.get_active_config_file", return_value=None), \
+                 patch("stratum_cli.commands.doctor.get_backup_dir", return_value=bk_dir), \
+                 patch("stratum_cli.commands.doctor.subprocess.run") as mock_sub:
+                mock_sub.side_effect = [
+                    MagicMock(returncode=0, stdout=net_names, stderr=""),
+                    MagicMock(returncode=0, stdout=nets_json, stderr=""),
+                    MagicMock(returncode=0, stdout=ps_ids, stderr=""),
+                    MagicMock(returncode=0, stdout=containers_json, stderr=""),
+                ]
+                buf = io.StringIO()
+                with redirect_stdout(buf), self.assertRaises(SystemExit) as ctx:
+                    run_diagnostics(live_probes=False)
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn("Unique-org startup order violation", buf.getvalue())
+                self.assertIn("gateway", buf.getvalue())
+                self.assertIn("applications", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
