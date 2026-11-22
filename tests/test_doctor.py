@@ -298,6 +298,68 @@ class TestDoctorDiagnostics(unittest.TestCase):
                 self.assertIn("stratum_laravel_standalone_local", out2)
                 self.assertIn("0 failed", out2)
 
+    def test_npm_admin_local_bridge_audit(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "dmz").mkdir()
+            (root / "dmz" / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+            (root / "database").mkdir()
+            (root / "database" / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+            bk_dir = root / "backups"
+            bk_dir.mkdir()
+
+            net_names = "stratum_npm_admin_local\n"
+            good_net_json = json.dumps([{
+                "Name": "stratum_npm_admin_local",
+                "Internal": False,
+                "Options": {
+                    "com.docker.network.bridge.enable_icc": "false",
+                    "com.docker.network.bridge.enable_ip_masquerade": "false",
+                },
+                "Containers": {"g2": {"Name": "stratum-gateway-npm"}},
+            }])
+            with patch("stratum_cli.commands.doctor.is_docker_available", return_value=True), \
+                 patch("stratum_cli.commands.doctor.resolve_stratum_root_with_source", return_value=(root, "test")), \
+                 patch("stratum_cli.commands.doctor.get_active_config_file", return_value=None), \
+                 patch("stratum_cli.commands.doctor.get_backup_dir", return_value=bk_dir), \
+                 patch("stratum_cli.commands.doctor.subprocess.run") as mock_sub:
+                mock_sub.side_effect = [
+                    MagicMock(returncode=0, stdout=net_names, stderr=""),
+                    MagicMock(returncode=0, stdout=good_net_json, stderr=""),
+                    MagicMock(returncode=0, stdout="", stderr=""),
+                ]
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    run_diagnostics(live_probes=False)
+                out = buf.getvalue()
+                self.assertIn("stratum_npm_admin_local", out)
+                self.assertIn("0 failed", out)
+
+            bad_masq_json = json.dumps([{
+                "Name": "stratum_npm_admin_local",
+                "Internal": False,
+                "Options": {
+                    "com.docker.network.bridge.enable_icc": "false",
+                    "com.docker.network.bridge.enable_ip_masquerade": "true",
+                },
+                "Containers": {"g2": {"Name": "stratum-gateway-npm"}},
+            }])
+            with patch("stratum_cli.commands.doctor.is_docker_available", return_value=True), \
+                 patch("stratum_cli.commands.doctor.resolve_stratum_root_with_source", return_value=(root, "test")), \
+                 patch("stratum_cli.commands.doctor.get_active_config_file", return_value=None), \
+                 patch("stratum_cli.commands.doctor.get_backup_dir", return_value=bk_dir), \
+                 patch("stratum_cli.commands.doctor.subprocess.run") as mock_sub:
+                mock_sub.side_effect = [
+                    MagicMock(returncode=0, stdout=net_names, stderr=""),
+                    MagicMock(returncode=0, stdout=bad_masq_json, stderr=""),
+                    MagicMock(returncode=0, stdout="", stderr=""),
+                ]
+                buf_bad = io.StringIO()
+                with redirect_stdout(buf_bad), self.assertRaises(SystemExit) as ctx:
+                    run_diagnostics(live_probes=False)
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn("enable_ip_masquerade='true'", buf_bad.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
