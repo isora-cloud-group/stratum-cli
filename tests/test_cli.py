@@ -127,6 +127,18 @@ class TestCliParserAndCommands(unittest.TestCase):
             self.assertEqual(rerun["status"], "exists")
             self.assertEqual(env_file.read_text(encoding="utf-8"), env_text)
 
+            # Template copy handles nginx.conf.template from stratum-org v3
+            tpl = Path(tmp_dir) / "tpl"
+            (tpl / "nginx" / "conf.d").mkdir(parents=True)
+            (tpl / "nginx" / "nginx.conf.template").write_text("http {}\n", encoding="utf-8")
+            (tpl / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            target2 = Path(tmp_dir) / "beta-org"
+            with patch("stratum_cli.commands.org_cmd.resolve_org_template_dir", return_value=tpl), \
+                 redirect_stdout(io.StringIO()):
+                res2 = create_organization("beta", org_dir=str(target2), dry_run=False)
+            self.assertEqual(res2["status"], "created")
+            self.assertTrue((target2 / "nginx" / "nginx.conf.template").is_file())
+
     def test_org_delete_dry_run_requires_yes_and_blocks_traversal(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             target = Path(tmp_dir) / "acme-org"

@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 from stratum_cli.commands.route_cmd import (
     _generate_nginx_vhost_config,
     _get_nginx_container_name,
+    _test_and_reload_nginx,
     add_route,
     unique_org_route,
 )
@@ -126,6 +127,17 @@ class TestRouteController(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 checked = unique_org_route("nextcloud", port=80, check=True)
             self.assertEqual(checked["alias_status"], "verified")
+
+    def test_nginx_test_and_reload_prefers_tmp_config(self):
+        with patch("stratum_cli.commands.route_cmd.is_container_running", return_value=True), \
+             patch("stratum_cli.commands.route_cmd.exec_in_container", side_effect=[(0, "", ""), (0, "", "")]) as mock_exec:
+            ok, msg = _test_and_reload_nginx("stratum-org-acme-nginx")
+        self.assertTrue(ok)
+        self.assertEqual(msg, "reloaded")
+        self.assertEqual(mock_exec.call_count, 2)
+        self.assertIn("/tmp/nginx.conf", mock_exec.call_args_list[0].args[1][2])
+        self.assertIn("-t", mock_exec.call_args_list[0].args[1][2])
+        self.assertIn("-s reload", mock_exec.call_args_list[1].args[1][2])
 
 
 if __name__ == "__main__":
