@@ -93,16 +93,37 @@ class TestDoctorDiagnostics(unittest.TestCase):
         # Simultaneous containers: unique-org gateway + unique-org-dedicated workload -> VALID (0 conflicts)
         c_valid_ded = [
             {"Name": "/stratum-gateway-cloudflared", "Config": {"Labels": {"com.stratum-core.scenario": "unique-org", "com.stratum-core.role": "edge-tunnel"}}},
-            {"Name": "/stratum-app-overleaf", "Config": {"Labels": {"com.stratum-core.scenario": "unique-org-dedicated"}}},
+            {"Name": "/stratum-app-overleaf", "Config": {"Labels": {"com.docker.compose.project": "stratum-overleaf", "com.stratum-core.scenario": "unique-org-dedicated"}}},
         ]
         self.assertEqual(detect_profile_conflicts({}, c_valid_ded), [])
 
-        # Simultaneous workloads: unique-org + unique-org-dedicated -> conflict
-        c_wl_mix = [
-            {"Name": "/stratum-app-laravel", "Config": {"Labels": {"com.stratum-core.scenario": "unique-org"}}},
-            {"Name": "/stratum-app-overleaf", "Config": {"Labels": {"com.stratum-core.scenario": "unique-org-dedicated"}}},
+        # Mixed architecture across DIFFERENT projects (App A unique-org + App B unique-org-dedicated) -> VALID
+        c_diff_projects = [
+            {"Name": "/stratum-app-python", "Config": {"Labels": {"com.docker.compose.project": "stratum-python", "com.stratum-core.scenario": "unique-org"}}},
+            {"Name": "/stratum-app-overleaf", "Config": {"Labels": {"com.docker.compose.project": "stratum-overleaf", "com.stratum-core.scenario": "unique-org-dedicated"}}},
         ]
-        self.assertTrue(detect_profile_conflicts({}, c_wl_mix))
+        self.assertEqual(detect_profile_conflicts({}, c_diff_projects), [])
+
+        # Mixed architecture across DIFFERENT multi-org projects -> VALID
+        c_diff_multi = [
+            {"Name": "/stratum-app-acme-python", "Config": {"Labels": {"com.docker.compose.project": "stratum-python", "com.stratum-core.scenario": "multi-org"}}},
+            {"Name": "/stratum-app-acme-overleaf", "Config": {"Labels": {"com.docker.compose.project": "stratum-overleaf", "com.stratum-core.scenario": "multi-org-dedicated"}}},
+        ]
+        self.assertEqual(detect_profile_conflicts({}, c_diff_multi), [])
+
+        # Same project mixing unique-org + unique-org-dedicated -> CONFLICT
+        c_same_project_mix = [
+            {"Name": "/stratum-app-laravel", "Config": {"Labels": {"com.docker.compose.project": "stratum-laravel", "com.stratum-core.scenario": "unique-org"}}},
+            {"Name": "/stratum-app-laravel-worker", "Config": {"Labels": {"com.docker.compose.project": "stratum-laravel", "com.stratum-core.scenario": "unique-org-dedicated"}}},
+        ]
+        self.assertTrue(detect_profile_conflicts({}, c_same_project_mix))
+
+        # Same project mixing multi-org + multi-org-dedicated -> CONFLICT
+        c_same_multi_mix = [
+            {"Name": "/stratum-app-nextcloud", "Config": {"Labels": {"com.docker.compose.project": "stratum-nextcloud", "com.stratum-core.scenario": "multi-org"}}},
+            {"Name": "/stratum-app-nextcloud-cron", "Config": {"Labels": {"com.docker.compose.project": "stratum-nextcloud", "com.stratum-core.scenario": "multi-org-dedicated"}}},
+        ]
+        self.assertTrue(detect_profile_conflicts({}, c_same_multi_mix))
 
         # Standalone + prod container -> conflict
         c_st_prod = [
@@ -228,6 +249,54 @@ class TestDoctorDiagnostics(unittest.TestCase):
                 self.assertIn("[PASS]", output)
                 self.assertNotIn("[FAIL]", output)
                 self.assertIn("0 failed", output)
+
+    def test_npm_admin_bind_env_fallback_and_standalone_local_network(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "dmz").mkdir()
+            (root / "dmz" / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+            (root / "database").mkdir()
+            (root / "database" / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+            bk_dir = root / "backups"
+            bk_dir.mkdir()
+
+            # 1. No gateway/.env, NPM_ADMIN_BIND=0.0.0.0 in os.environ -> FAIL
+            with patch.dict(os.environ, {"NPM_ADMIN_BIND": "0.0.0.0"}, clear=False), \
+                 patch("stratum_cli.commands.doctor.is_docker_available", return_value=False), \
+                 patch("stratum_cli.commands.doctor.resolve_stratum_root_with_source", return_value=(root, "test")), \
+                 patch("stratum_cli.commands.doctor.get_active_config_file", return_value=None), \
+                 patch("stratum_cli.commands.doctor.get_backup_dir", return_value=bk_dir):
+                buf = io.StringIO()
+                with redirect_stdout(buf), self.assertRaises(SystemExit) as ctx:
+                    run_diagnostics(live_probes=False)
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn("NPM_ADMIN_BIND='0.0.0.0'", buf.getvalue())
+
+            # 2. stratum_laravel_standalone_local (enable_icc=false, Internal=False) -> PASS
+            net_names = "stratum_laravel_standalone_local\n"
+            st_net_json = json.dumps([{
+                "Name": "stratum_laravel_standalone_local",
+                "Internal": False,
+                "Options": {"com.docker.network.bridge.enable_icc": "false"},
+                "Containers": {},
+            }])
+            with patch.dict(os.environ, {"NPM_ADMIN_BIND": "127.0.0.1"}, clear=False), \
+                 patch("stratum_cli.commands.doctor.is_docker_available", return_value=True), \
+                 patch("stratum_cli.commands.doctor.resolve_stratum_root_with_source", return_value=(root, "test")), \
+                 patch("stratum_cli.commands.doctor.get_active_config_file", return_value=None), \
+                 patch("stratum_cli.commands.doctor.get_backup_dir", return_value=bk_dir), \
+                 patch("stratum_cli.commands.doctor.subprocess.run") as mock_sub:
+                mock_sub.side_effect = [
+                    MagicMock(returncode=0, stdout=net_names, stderr=""),
+                    MagicMock(returncode=0, stdout=st_net_json, stderr=""),
+                    MagicMock(returncode=0, stdout="", stderr=""),
+                ]
+                buf2 = io.StringIO()
+                with redirect_stdout(buf2):
+                    run_diagnostics(live_probes=False)
+                out2 = buf2.getvalue()
+                self.assertIn("stratum_laravel_standalone_local", out2)
+                self.assertIn("0 failed", out2)
 
 
 if __name__ == "__main__":
