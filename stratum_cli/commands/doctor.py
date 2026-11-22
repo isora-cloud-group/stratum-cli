@@ -550,7 +550,7 @@ def run_diagnostics(live_probes: bool = False) -> None:
 
         # Running containers inspect
         running_ids = _list_docker_names("ps", ["-q"])
-        running_containers = _docker_inspect_json("inspect", running_ids)
+        running_containers = _docker_inspect_json("container", running_ids)
         running_names = {str(c.get("Name", "")).lstrip("/") for c in running_containers}
         unique_org_active = (
             "stratum-gateway-cloudflared" in running_names
@@ -753,15 +753,18 @@ def run_diagnostics(live_probes: bool = False) -> None:
             record_fail("Live probes requested (--live-probes) but Docker daemon is unavailable.")
         else:
             gk_running = is_container_running("stratum-apps-gatekeeper")
-            app_targets = [
-                str(c.get("Name", "")).lstrip("/")
-                for c in running_containers
-                if str(c.get("Name", "")).lstrip("/") != "stratum-apps-gatekeeper"
-                and (
-                    str(c.get("Name", "")).lstrip("/").startswith("stratum-app-")
+            app_targets = []
+            for c in running_containers:
+                cname = str(c.get("Name", "")).lstrip("/")
+                cimg = str((c.get("Config", {}) or {}).get("Image", ""))
+                crole = str(((c.get("Config", {}) or {}).get("Labels", {}) or {}).get("com.stratum-core.role", ""))
+                if cname == "stratum-apps-gatekeeper" or _is_persistence_engine(cname, image=cimg, role_label=crole):
+                    continue
+                if (
+                    cname.startswith("stratum-app-")
                     or "stratum_applications" in ((c.get("NetworkSettings", {}) or {}).get("Networks", {}) or {})
-                )
-            ]
+                ):
+                    app_targets.append(cname)
             if not app_targets:
                 record_info("Live probes: no running application containers detected.")
             else:
