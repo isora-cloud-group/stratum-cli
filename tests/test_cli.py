@@ -118,6 +118,8 @@ class TestCliParserAndCommands(unittest.TestCase):
             self.assertIn("TENANT_ORG=acme", env_text)
             self.assertIn("TENANT_INGRESS_SUBNET=172.31.1.0/28", env_text)
             self.assertIn("VALKEY_PASSWORD=", env_text)
+            self.assertIn("POSTGRES_PASSWORD=", env_text)
+            self.assertIn("MONGO_ROOT_PASSWORD=", env_text)
             if os.name != "nt":
                 self.assertEqual(oct(env_file.stat().st_mode & 0o777), "0o600")
 

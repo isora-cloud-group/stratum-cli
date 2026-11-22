@@ -158,6 +158,8 @@ def create_organization(
         else:
             effective_valkey_pw, _ = generate_secure_secret_with_entropy(length=32, offline_mode=True)
 
+        effective_pg_pw, _ = generate_secure_secret_with_entropy(length=32, offline_mode=True)
+        effective_mongo_pw, _ = generate_secure_secret_with_entropy(length=32, offline_mode=True)
         env_path = target_dir / ".env"
 
         if dry_run:
@@ -207,6 +209,10 @@ def create_organization(
                 f"STRATUM_CACHE_DIGEST={DEFAULT_CACHE_DIGEST}",
                 f"VALKEY_PASSWORD={effective_valkey_pw}",
                 "VALKEY_MAXMEMORY=256mb",
+                "POSTGRES_USER=stratum_admin",
+                f"POSTGRES_PASSWORD={effective_pg_pw}",
+                "MONGO_ROOT_USERNAME=stratum_admin",
+                f"MONGO_ROOT_PASSWORD={effective_mongo_pw}",
                 "CF_TUNNEL_TOKEN=",
             ])
             _write_secret_env_atomic(env_path, env_lines)
