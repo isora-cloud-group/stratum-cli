@@ -251,6 +251,7 @@ DATABASE_URL={uri}"""
 
         schema_sql = (
             "REVOKE ALL ON SCHEMA public FROM PUBLIC;\n"
+            "REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n"
             f'GRANT ALL ON SCHEMA public TO "{user_name}";\n'
         )
         self._run_psql(schema_sql, admin_user=admin_user, target_db=db_name, pg_env=pg_env)

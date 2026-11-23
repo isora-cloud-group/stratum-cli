@@ -1,10 +1,10 @@
-name: Continuous Integration & Verification
+name: Continuous Integration & Security Verification
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -13,9 +13,6 @@ concurrency:
 
 jobs:
 
-  # --------------------------------------------------------------------------
-  # 1. Workflow Linting & Secret Scanning
-  # --------------------------------------------------------------------------
   lint-and-secrets:
     name: Workflow Linting & Secret Scanning
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -33,9 +30,6 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
 
-  # --------------------------------------------------------------------------
-  # 2. Unit Tests Matrix (Python 3.10 - 3.13) & Security Invariants
-  # --------------------------------------------------------------------------
   unit-tests:
     name: Python ${{ matrix.python-version }} Unit Tests & Invariants
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -59,10 +53,14 @@ jobs:
             exit 1
           }
 
-      - name: Verify No Shell Injection (shell=True) in Runtime Code
+      - name: Verify No Shell Injection (shell=True) or Legacy unique-org in Runtime Code
         run: |
           if grep -rn 'shell\s*=\s*True' stratum_cli/; then
             echo "Error: Prohibited 'shell=True' found in stratum_cli/!"
+            exit 1
+          fi
+          if grep -rnE 'unique[-_]org|stratum-apps-gatekeeper|stratum_applications' stratum_cli/; then
+            echo "Error: Retired unique-org/gatekeeper reference found in stratum_cli/!"
             exit 1
           fi
 
@@ -70,9 +68,6 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_*.py" -v
 
-  # --------------------------------------------------------------------------
-  # 3. CLI End-to-End & Installer Verification
-  # --------------------------------------------------------------------------
   installer-and-e2e:
     name: Installer Syntax & End-to-End CLI Smoke Test
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -99,43 +94,40 @@ jobs:
           MOCK_BIN="$TMP_ROOT/bin"
           export STRATUM_CONFIG="$TMP_ROOT/config.json"
 
-          mkdir -p "$MOCK_CORE/dmz" "$MOCK_CORE/database" "$MOCK_ORG/nginx/conf.d" "$MOCK_BIN"
-          touch "$MOCK_CORE/dmz/docker-compose.yml" "$MOCK_CORE/database/docker-compose.yml" "$MOCK_ORG/docker-compose.yml"
+          mkdir -p "$MOCK_CORE/dmz" "$MOCK_CORE/database" "$MOCK_CORE/gateway" "$MOCK_ORG/nginx/conf.d" "$MOCK_ORG/tunnel" "$MOCK_BIN"
+          touch "$MOCK_CORE/dmz/docker-compose.yml" "$MOCK_CORE/database/docker-compose.yml" "$MOCK_ORG/docker-compose.yml" "$MOCK_ORG/tunnel/docker-compose.yml"
 
-          # 1. Run non-interactive installer into user-space temp directory
           bash install.sh --yes \
             --core-path "$MOCK_CORE" \
             --backup-dir "$MOCK_BK" \
             --install-dir "$MOCK_BIN"
 
-          # 2. Verify installed binary wrapper & metadata commands
           "$MOCK_BIN/stratum" --version
           "$MOCK_BIN/stratum" config show
           "$MOCK_BIN/stratum" db list-engines
 
-          # 3. Verify offline-by-default secret generation (EN & ES)
           SECRET_OUT=$("$MOCK_BIN/stratum" -l es secret -l 24 -q)
           [ "${#SECRET_OUT}" -eq 24 ] || { echo "Expected 24-char secret, got ${#SECRET_OUT}"; exit 1; }
 
-          # 4. Verify org create/delete dry-run & real Valkey .env creation (mode 0600)
-          "$MOCK_BIN/stratum" org create acme --org-dir "$MOCK_ORG_CREATED" --tunnel-subnet 172.31.1.0/28
+          "$MOCK_BIN/stratum" org create acme --org-dir "$MOCK_ORG_CREATED"
           [ -f "$MOCK_ORG_CREATED/.env" ] || { echo "Org .env not created!"; exit 1; }
+          [ -f "$MOCK_ORG_CREATED/tunnel/.env" ] || { echo "Org tunnel/.env not created!"; exit 1; }
           grep -q 'STRATUM_CACHE_IMAGE=valkey/valkey' "$MOCK_ORG_CREATED/.env"
+          grep -q 'NPM_DMZ_IP=10.201.0.10' "$MOCK_ORG_CREATED/.env"
           "$MOCK_BIN/stratum" org delete acme --org-dir "$MOCK_ORG_CREATED" --dry-run
 
-          # 5. Verify db dry-run commands & unique-org helper
           "$MOCK_BIN/stratum" db create acme nextcloud -e postgres --dry-run
+          "$MOCK_BIN/stratum" db create acme laravel -e valkey --dry-run
           "$MOCK_BIN/stratum" db drop acme nextcloud -e postgres --dry-run
-          "$MOCK_BIN/stratum" db rotate-password acme nextcloud -e mongo --dry-run
-          "$MOCK_BIN/stratum" route unique-org nextcloud --port 80 --domain cloud.acme.com
+          "$MOCK_BIN/stratum" db rotate-password acme nextcloud -e valkey --dry-run
 
-          # 6. Verify declarative route lifecycle (add with --push-target, list, remove) with --no-reload
           "$MOCK_BIN/stratum" route add sgpt nextcloud stratum-app-sgpt-nextcloud:80 \
             --push-target stratum-app-sgpt-nextcloud-push:7867 \
             --domain cloud.sandrapuerto.com \
             --org-dir "$MOCK_ORG" \
             --no-reload
           [ -f "$MOCK_ORG/nginx/conf.d/nextcloud.conf" ] || { echo "Route file nextcloud.conf not created!"; exit 1; }
+          grep -q 'include /tmp/stratum_http_listen.conf;' "$MOCK_ORG/nginx/conf.d/nextcloud.conf"
           grep -q 'location /push' "$MOCK_ORG/nginx/conf.d/nextcloud.conf"
 
           "$MOCK_BIN/stratum" route list sgpt --org-dir "$MOCK_ORG"

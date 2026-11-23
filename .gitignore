@@ -37,3 +37,4 @@ venv.bak/
 *.swo
 *~
 .DS_Store
+AUDITORIA*.md

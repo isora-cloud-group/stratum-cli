@@ -34,10 +34,8 @@ from .exceptions import ConfigurationError, TenantValidationError
 # Runtime CLI override (e.g., passed via `stratum -C /path/to/stratum-core`)
 _OVERRIDE_CORE_PATH: Optional[Path] = None
 
-# Canonical identifier & unique-org contract constants
+# Canonical identifier regex
 CANONICAL_SLUG_REGEX = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-UNIQUE_ORG_UPSTREAM_REGEX = re.compile(r"^app-[a-z0-9][a-z0-9-]{0,48}$")
-ALLOWED_UNIQUE_ORG_PORTS = frozenset({80, 3000, 7867, 8000, 8080})
 
 # Valkey cache image baseline (ADR-0005, BSD-3-Clause)
 DEFAULT_CACHE_IMAGE = "valkey/valkey"
@@ -463,32 +461,6 @@ def validate_tenant_identifier(org: str, service: str) -> str:
     return db_name
 
 
-def validate_unique_org_upstream(upstream: str) -> str:
-    """Validates a unique-org gatekeeper upstream alias against `^app-[a-z0-9][a-z0-9-]{0,48}$`."""
-    if not upstream or not isinstance(upstream, str):
-        raise TenantValidationError("Upstream alias cannot be empty.")
-    clean = upstream.strip().lower()
-    if not UNIQUE_ORG_UPSTREAM_REGEX.match(clean):
-        raise TenantValidationError(
-            f"Invalid unique-org upstream '{upstream}'. Must strictly match ^app-[a-z0-9][a-z0-9-]{{0,48}}$."
-        )
-    return clean
-
-
-def validate_unique_org_port(port: Union[int, str]) -> int:
-    """Validates that a unique-org upstream port belongs to the allowlisted application ports."""
-    try:
-        port_num = int(str(port).strip())
-    except (TypeError, ValueError):
-        raise TenantValidationError(f"Invalid port '{port}'. Must be an integer.")
-    if port_num not in ALLOWED_UNIQUE_ORG_PORTS:
-        allowed_str = ", ".join(str(p) for p in sorted(ALLOWED_UNIQUE_ORG_PORTS))
-        raise TenantValidationError(
-            f"Forbidden unique-org port '{port_num}'. Allowed application ports: {{{allowed_str}}}."
-        )
-    return port_num
-
-
 def validate_cidr(cidr: str) -> str:
     """Validates an IPv4 or IPv6 CIDR subnet string."""
     if not cidr or not isinstance(cidr, str):
@@ -641,7 +613,7 @@ def validate_target(target: str) -> str:
 
     # Block cloud metadata / core DMZ pivoting endpoints
     host_lower = host_part.lower()
-    if host_lower.startswith("169.254.") or host_lower.startswith("stratum-database-") or host_lower.startswith("stratum-gateway-") or host_lower == "stratum-apps-gatekeeper":
+    if host_lower.startswith("169.254.") or host_lower.startswith("stratum-database-") or host_lower.startswith("stratum-gateway-"):
         raise TenantValidationError(
             f"Forbidden target '{host_part}': cloud metadata and core DMZ infrastructure hosts cannot be exposed as ingress targets."
         )
@@ -681,15 +653,21 @@ def resolve_org_template_dir() -> Optional[Path]:
 def is_valid_org_dir(candidate: Path) -> bool:
     """
     Verifies whether a candidate path represents a valid Stratum organization island ('stratum-org').
-    Checks for the presence of docker-compose.yml or nginx/conf.d or nginx/nginx.conf.
+    Checks for docker-compose.yml alongside nginx/ or tunnel/.
     """
     try:
         if not candidate.is_dir():
             return False
         has_compose = (candidate / "docker-compose.yml").is_file()
+        has_nginx_tpl = (candidate / "nginx" / "nginx.conf.template").is_file()
         has_nginx_conf = (candidate / "nginx" / "nginx.conf").is_file()
         has_conf_d = (candidate / "nginx" / "conf.d").is_dir()
-        return (has_compose and has_nginx_conf) or has_conf_d or (has_compose and (candidate / "nginx").is_dir())
+        has_tunnel = (candidate / "tunnel" / "docker-compose.yml").is_file()
+        return (
+            (has_compose and (has_nginx_tpl or has_nginx_conf or has_tunnel))
+            or has_conf_d
+            or (has_compose and (candidate / "nginx").is_dir())
+        )
     except Exception:
         return False
 
