@@ -3,22 +3,25 @@
 > **«Aislamiento por diseño, no por disciplina»** — *(“Isolation by design, not by discipline”)*
 
 ## Repository Overview
-`stratum-cli` is the zero-runtime-dependency command-line orchestrator and administrative control plane for the **Stratum Sovereign Multi-Tenant Architecture** (v3.0.0). It manages sovereign organization islands (`stratum org`), least-privilege per-service databases (`stratum db`), declarative Nginx & `unique-org` gatekeeper routes (`stratum route`), isolated tenant backups (`stratum backup`), offline-by-default cryptographic secret generation (`stratum secret`), and kernel/network isolation diagnostics (`stratum doctor`).
+`stratum-cli` is the zero-dependency command-line orchestrator and administrative control plane for the **Stratum Sovereign Multi-Tenant Architecture** (v3.1.0). It manages universal `stratum-org` + `tunnel/` organizational islands and Central NPM bay sync (`stratum org`), least-privilege per-service databases and **Valkey 8.1 ACL** users (`stratum db` across `postgres`, `mongo`, `valkey`), declarative router vhosts (`stratum route`), isolated tenant backups (`stratum backup`), offline-by-default secret generation (`stratum secret`), subnet/label health (`stratum status`), and security/reconciliation audits (`stratum doctor [--reconcile]`).
 
 ## Key Design Principles
-1. **Zero External Runtime Dependencies:** The CLI relies exclusively on the Python 3.10+ standard library (`argparse`, `dataclasses`, `hmac`, `hashlib`, `ipaddress`, `secrets`, `pathlib`, `subprocess`, `json`, `re`). Do NOT add third-party dependencies to `pyproject.toml`.
-2. **Canonical Slugs & Least Privilege:** Organization and service slugs strictly enforce `^[a-z][a-z0-9-]{0,31}$` via `validate_slug` and `validate_tenant_identifier` in `stratum_cli/core/config.py` (producing `<org>_<service>` roles/databases `<= 63` chars). `unique-org` upstreams enforce `^app-[a-z0-9][a-z0-9-]{0,48}$` and allowlisted ports `{80, 3000, 7867, 8000, 8080}`.
-3. **Zero CLI-Arg Secrets & Command Injection Prevention:** All system calls use `subprocess.run(..., shell=False)` with list arguments. SQL (`psql -v ON_ERROR_STOP=1`) and MongoDB JS (`mongosh --quiet --file /dev/stdin`) payloads stream via `stdin` (`docker exec -i`), while admin passwords travel strictly via child environment variables (`-e VAR` without `=VALUE`).
-4. **Zero Public Ports (`0.0.0.0` Prohibited):** `stratum doctor` enforces `internal: true` on blind networks, `enable_icc=false` on `stratum_egress`/`stratum_outbound`, engine confinement off DMZ/apps, incompatible profile rejection, and port-binding checks (`NPM_ADMIN_BIND` limited to loopback or Tailscale `100.64.0.0/10`; app host ports allowed only on `127.0.0.1` in `standalone`).
-5. **Valkey Migration (ADR-0005):** Cache scaffolding uses `valkey/valkey:8.1-alpine` (BSD-3-Clause); references to Redis® are strictly nominative for RESP wire-protocol compatibility or legacy container discovery.
-6. **Offline-First Physical Entropy Sponge:** `core/entropy.py` defaults to `offline_mode=True` (no outbound calls unless `--atmospheric` is explicitly requested) using unbiased rejection sampling over OS CSPRNG + hardware jitter + HMAC-SHA512.
+1. **Zero External Runtime Dependencies:** Exclusively Python 3.10+ stdlib (`dependencies = []` in `pyproject.toml`). Never add third-party packages.
+2. **Label-Driven Discovery (`stratum.*`) & Bay Persistence (`a + b + c`):**
+   - Containers and networks use `stratum.org`, `stratum.role`, and `stratum.mode` Docker labels cleanly with safe container-name fallbacks.
+   - `stratum org create/delete` and `stratum doctor --reconcile` manage both live Central NPM attachments (`docker network connect/disconnect`) and atomic regeneration of `stratum-core/gateway/docker-compose.bays.yml`.
+3. **Canonical Slugs, Least Privilege & Zero CLI-Arg Secrets:**
+   - Enforces `^[a-z][a-z0-9-]{0,31}$` and `<org>_<service>` identifiers (`<= 63` chars).
+   - PostgreSQL validates `scram-sha-256` and runs `REVOKE ALL ON DATABASE ... FROM PUBLIC`, `REVOKE ALL ON SCHEMA public FROM PUBLIC`, and `REVOKE CREATE ON SCHEMA public FROM PUBLIC`.
+   - MongoDB assigns `readWrite` only unless `--with-db-admin` is requested.
+   - Valkey (`-e valkey`) manages prefix-scoped ACL rules (`~<org>_<svc>:* &<org>_<svc>:*` with `-@dangerous -acl -config -module -debug -shutdown -flushall -flushdb -save -bgsave -bgrewriteaof -replicaof -slaveof -keys`) in `/data/users.acl` (`0600`) and executes live `ACL LOAD` via container-local `stratum_acl`.
+   - All subprocesses use `shell=False` and pass secrets via `stdin` or `-e VAR` env vars.
+4. **Zero Public Ports & Network/Profile Governance (`stratum doctor`):**
+   - Checks `/etc/docker/daemon.json` (`10.200.0.0/16` `/28` pool + `live-restore`), host route overlap against `10.200.0.0/16` & `10.201.0.0/16`, `/28` IP occupancy alerts (`>80%`), `internal: true` networks, `enable_icc=false` NAT bridges (`stratum_tunnel`, `stratum_outbound`, `stratum_npm_admin_local`, `*_test_local`), bay cardinality (`2` members), Zero Public Ports (`NPM_ADMIN_BIND` loopback/Tailscale CGNAT; `--profile test` loopback only), exclusive modes (`delegated` | `isolated` | `test`), `.env` `0600` perms, and `DOCKER-USER` firewall (`stratum-firewall.sh verify`).
 
 ## Testing & Quality Assurance
 ```bash
-# Run the complete unit test suite:
 python -m unittest discover -s tests -v
-
-# Validate workflows and secrets via Docker:
 docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7
 docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
 ```
@@ -27,4 +30,4 @@ docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=
 - **Author & Copyright:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group
 - **AI Engineering:** Google Antigravity AI & DeepSeek
 - **License:** Apache License, Version 2.0 (Apache-2.0)
-- **Version:** 3.0.0
+- **Version:** 3.1.0
