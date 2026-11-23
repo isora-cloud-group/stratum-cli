@@ -8,16 +8,16 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from stratum_cli.cli import build_parser
 from stratum_cli.commands.db import create_tenant_db, drop_tenant_db, rotate_tenant_db_password
-from stratum_cli.commands.org_cmd import create_organization, delete_organization
+from stratum_cli.commands.org_cmd import create_organization, delete_organization, render_bays_compose_yaml
 from stratum_cli.commands.status import BASE_CORE_CONTAINERS, classify_org_container_role
 
 
 class TestCliParserAndCommands(unittest.TestCase):
-    """Validates CLI grammar, org/db command workflows, and status discovery."""
+    """Validates CLI grammar, org/db command workflows, bays rendering, and status discovery."""
 
     def setUp(self):
         self.parser = build_parser()
@@ -60,9 +60,8 @@ class TestCliParserAndCommands(unittest.TestCase):
         self.assertIsNone(args_flag.target_pos)
 
     def test_new_subcommand_parsers(self):
-        args_org = self.parser.parse_args(["org", "create", "acme", "--tunnel-subnet", "172.31.1.0/28", "--dry-run"])
+        args_org = self.parser.parse_args(["org", "create", "acme", "--dry-run"])
         self.assertEqual(args_org.org_command, "create")
-        self.assertEqual(args_org.tunnel_subnet, "172.31.1.0/28")
         self.assertTrue(args_org.dry_run)
 
         args_drop = self.parser.parse_args(["db", "drop", "acme", "nextcloud", "-e", "postgres", "--dry-run", "--yes"])
@@ -70,58 +69,68 @@ class TestCliParserAndCommands(unittest.TestCase):
         self.assertTrue(args_drop.dry_run)
         self.assertTrue(args_drop.yes)
 
-        args_rot = self.parser.parse_args(["db", "rotate-password", "acme", "nextcloud", "-e", "mongo", "--password-stdin"])
-        self.assertEqual(args_rot.db_command, "rotate-password")
-        self.assertTrue(args_rot.password_stdin)
+        args_vk = self.parser.parse_args(["db", "create", "acme", "laravel", "-e", "valkey", "--dry-run"])
+        self.assertEqual(args_vk.engine, "valkey")
+        self.assertTrue(args_vk.dry_run)
 
-        args_uo = self.parser.parse_args(["route", "unique-org", "nextcloud", "--port", "7867", "--domain", "nc.acme.com", "--check"])
-        self.assertEqual(args_uo.route_command, "unique-org")
-        self.assertEqual(args_uo.port, 7867)
-        self.assertTrue(args_uo.check)
+        args_rot = self.parser.parse_args(["db", "rotate-password", "acme", "nextcloud", "-e", "valkey", "--password-stdin"])
+        self.assertEqual(args_rot.db_command, "rotate-password")
+        self.assertEqual(args_rot.engine, "valkey")
+        self.assertTrue(args_rot.password_stdin)
 
     def test_status_org_container_role_classification(self):
         self.assertEqual(classify_org_container_role("stratum-org-acme-nginx"), "Org Boundary (ACME)")
         self.assertEqual(classify_org_container_role("stratum-org-acme-valkey"), "Org Valkey Cache (ACME)")
         self.assertEqual(classify_org_container_role("stratum-org-acme-redis"), "Org Redis Cache (ACME)")
-        self.assertEqual(classify_org_container_role("stratum-org-acme-postgres"), "Org PostgreSQL (ACME)")
-        self.assertEqual(classify_org_container_role("stratum-org-acme-mongodb"), "Org MongoDB (ACME)")
 
         core_names = {c for _, c in BASE_CORE_CONTAINERS}
-        self.assertIn("stratum-gateway-cloudflared", core_names)
         self.assertIn("stratum-gateway-npm", core_names)
-        self.assertIn("stratum-apps-gatekeeper", core_names)
+        self.assertNotIn("stratum-gateway-cloudflared", core_names)
+        self.assertNotIn("stratum-apps-gatekeeper", core_names)
 
     def test_doctor_command_args(self):
-        args_doc = self.parser.parse_args(["doctor", "--live-probes"])
+        args_doc = self.parser.parse_args(["doctor", "--live-probes", "--reconcile"])
         self.assertEqual(args_doc.command, "doctor")
         self.assertTrue(args_doc.live_probes)
+        self.assertTrue(args_doc.reconcile)
 
         args_status = self.parser.parse_args(["status"])
         self.assertEqual(args_status.command, "status")
 
+    def test_render_bays_compose_yaml(self):
+        empty_yaml = render_bays_compose_yaml([])
+        self.assertIn("services:\n  npm: {}", empty_yaml)
+        populated = render_bays_compose_yaml(["stratum_beta_ingress", "stratum_acme_ingress"])
+        self.assertIn("      - stratum_acme_ingress", populated)
+        self.assertIn("      - stratum_beta_ingress", populated)
+        self.assertIn("external: true", populated)
+
     def test_org_create_dry_run_and_real_idempotent(self):
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with tempfile.TemporaryDirectory() as tmp_dir, \
+             patch("stratum_cli.commands.org_cmd.is_docker_available", return_value=False):
             target = Path(tmp_dir) / "acme-org"
             buf = io.StringIO()
             with redirect_stdout(buf):
-                dry = create_organization("acme", org_dir=str(target), tunnel_subnet="172.31.1.0/28", dry_run=True)
+                dry = create_organization("acme", org_dir=str(target), dry_run=True)
             self.assertEqual(dry["status"], "dry_run")
             self.assertFalse(target.exists())
 
             with redirect_stdout(buf):
-                created = create_organization("acme", org_dir=str(target), tunnel_subnet="172.31.1.0/28", dry_run=False)
+                created = create_organization("acme", org_dir=str(target), dry_run=False)
             self.assertEqual(created["status"], "created")
             env_file = target / ".env"
+            tun_env_file = target / "tunnel" / ".env"
             self.assertTrue(env_file.is_file())
+            self.assertTrue(tun_env_file.is_file())
             env_text = env_file.read_text(encoding="utf-8")
             self.assertIn("STRATUM_CACHE_IMAGE=valkey/valkey", env_text)
             self.assertIn("TENANT_ORG=acme", env_text)
-            self.assertIn("TENANT_INGRESS_SUBNET=172.31.1.0/28", env_text)
-            self.assertIn("VALKEY_PASSWORD=", env_text)
-            self.assertIn("POSTGRES_PASSWORD=", env_text)
-            self.assertIn("MONGO_ROOT_PASSWORD=", env_text)
+            self.assertIn("NPM_DMZ_IP=10.201.0.10", env_text)
+            self.assertIn("VALKEY_HEALTHCHECK_PASSWORD=", env_text)
+            self.assertIn("TENANT_INGRESS_NETWORK=stratum_acme_ingress", tun_env_file.read_text(encoding="utf-8"))
             if os.name != "nt":
                 self.assertEqual(oct(env_file.stat().st_mode & 0o777), "0o600")
+                self.assertEqual(oct(tun_env_file.stat().st_mode & 0o777), "0o600")
 
             # Re-running preserves existing .env secrets
             with redirect_stdout(buf):
@@ -129,10 +138,12 @@ class TestCliParserAndCommands(unittest.TestCase):
             self.assertEqual(rerun["status"], "exists")
             self.assertEqual(env_file.read_text(encoding="utf-8"), env_text)
 
-            # Template copy handles nginx.conf.template from stratum-org v3
+            # Template copy copies tunnel/ & nginx.conf.template cleanly
             tpl = Path(tmp_dir) / "tpl"
             (tpl / "nginx" / "conf.d").mkdir(parents=True)
             (tpl / "nginx" / "nginx.conf.template").write_text("http {}\n", encoding="utf-8")
+            (tpl / "tunnel").mkdir(parents=True)
+            (tpl / "tunnel" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
             (tpl / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
             target2 = Path(tmp_dir) / "beta-org"
             with patch("stratum_cli.commands.org_cmd.resolve_org_template_dir", return_value=tpl), \
@@ -140,6 +151,7 @@ class TestCliParserAndCommands(unittest.TestCase):
                 res2 = create_organization("beta", org_dir=str(target2), dry_run=False)
             self.assertEqual(res2["status"], "created")
             self.assertTrue((target2 / "nginx" / "nginx.conf.template").is_file())
+            self.assertTrue((target2 / "tunnel" / "docker-compose.yml").is_file())
 
     def test_org_delete_dry_run_requires_yes_and_blocks_traversal(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -149,13 +161,11 @@ class TestCliParserAndCommands(unittest.TestCase):
                 res = delete_organization("acme", org_dir=str(target), dry_run=True)
             self.assertEqual(res["status"], "dry_run")
 
-            # Path traversal rejected
             err_buf = io.StringIO()
             with redirect_stderr(err_buf), self.assertRaises(SystemExit) as ctx:
                 delete_organization("acme", org_dir="../escape", dry_run=True)
             self.assertEqual(ctx.exception.code, 1)
 
-            # Non-interactive delete without --yes fails
             target.mkdir()
             with patch("sys.stdin.isatty", return_value=False), redirect_stderr(err_buf), self.assertRaises(SystemExit) as ctx2:
                 delete_organization("acme", org_dir=str(target), dry_run=False, yes=False)
@@ -168,24 +178,26 @@ class TestCliParserAndCommands(unittest.TestCase):
         self.assertIn("DRY-RUN", out_buf.getvalue())
         self.assertIn("acme_nextcloud", out_buf.getvalue())
 
-        # Non-interactive drop without --yes fails
+        vk_buf = io.StringIO()
+        with redirect_stdout(vk_buf):
+            create_tenant_db("acme", "laravel", "valkey", dry_run=True)
+        self.assertIn("CACHE_USER=acme_laravel", vk_buf.getvalue())
+        self.assertIn("CACHE_PREFIX=acme_laravel:", vk_buf.getvalue())
+
         err_buf = io.StringIO()
         with patch("sys.stdin.isatty", return_value=False), redirect_stderr(err_buf), self.assertRaises(SystemExit) as ctx:
             drop_tenant_db("acme", "nextcloud", "postgres", dry_run=False, yes=False)
         self.assertEqual(ctx.exception.code, 1)
 
-        # CLI -p emits warning to stderr
         with redirect_stdout(io.StringIO()), redirect_stderr(err_buf):
             create_tenant_db("acme", "nextcloud", "postgres", password="InlinePassword_123", dry_run=True)
         self.assertIn("--password-stdin", err_buf.getvalue())
 
-        # rotate-password --dry-run
         rot_buf = io.StringIO()
         with redirect_stdout(rot_buf):
-            rotate_tenant_db_password("acme", "nextcloud", "postgres", dry_run=True)
+            rotate_tenant_db_password("acme", "nextcloud", "valkey", dry_run=True)
         self.assertIn("DRY-RUN", rot_buf.getvalue())
 
-        # --password-stdin reads secret cleanly
         with patch("sys.stdin", io.StringIO("StdinSecret_999\n")), redirect_stdout(io.StringIO()):
             create_tenant_db("acme", "nextcloud", "postgres", password_stdin=True, dry_run=True)
 

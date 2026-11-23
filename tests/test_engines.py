@@ -63,12 +63,15 @@ class TestEngines(unittest.TestCase):
         engines = list_registered_engines()
         self.assertIn("mongo", engines)
         self.assertIn("postgres", engines)
+        self.assertIn("valkey", engines)
 
     def test_get_engine_success(self):
         mongo = get_engine("mongo")
         self.assertEqual(mongo.target_container, "stratum-database-mongodb")
         pg = get_engine("postgres")
         self.assertEqual(pg.target_container, "stratum-database-postgres")
+        vk = get_engine("valkey")
+        self.assertEqual(vk.engine_name, "Valkey 8.1 ACL Cache")
 
     def test_get_engine_unknown_raises(self):
         with self.assertRaises(ValueError):
@@ -119,6 +122,7 @@ class TestEngines(unittest.TestCase):
         self.assertIn('CREATE ROLE "acme_nextcloud" WITH LOGIN PASSWORD', all_sql)
         self.assertIn('REVOKE ALL ON DATABASE "acme_nextcloud" FROM PUBLIC;', all_sql)
         self.assertIn("REVOKE ALL ON SCHEMA public FROM PUBLIC;", all_sql)
+        self.assertIn("REVOKE CREATE ON SCHEMA public FROM PUBLIC;", all_sql)
         self.assertIn('GRANT ALL ON SCHEMA public TO "acme_nextcloud";', all_sql)
 
     @patch("stratum_cli.engines.postgres.get_database_env", return_value={"POSTGRES_USER": "stratum_admin", "POSTGRES_DB": "stratum_db", "POSTGRES_PASSWORD": "adm"})
@@ -249,6 +253,47 @@ class TestEngines(unittest.TestCase):
         self.assertEqual(rotated.status, "rotated")
         self.assertEqual(rotated.password, "NewMongo_123")
         self.assertIn("tdb.changeUserPassword", mock_exec.call_args.kwargs["stdin_data"])
+
+    @patch("stratum_cli.engines.valkey.ValkeyEngine.resolve_org_valkey_container", return_value="stratum-org-acme-valkey")
+    @patch("stratum_cli.engines.valkey.is_container_running", return_value=True)
+    @patch("stratum_cli.engines.valkey.exec_in_container")
+    def test_valkey_provision_idempotent_rotate_and_drop(self, mock_exec, _mock_run, _mock_res):
+        vk = get_engine("valkey")
+        # provision new user: _user_exists -> NO, _apply_acl_and_reload -> OK
+        mock_exec.side_effect = [
+            (0, "NO\n", ""),
+            (0, "OK\n", ""),
+        ]
+        res = vk.provision("acme", "laravel", password="VkSecret_123")
+        self.assertEqual(res.status, "created")
+        self.assertEqual(res.username, "acme_laravel")
+        self.assertEqual(res.boundary_host, "valkey")
+        self.assertEqual(res.boundary_port, 6379)
+        self.assertIn("CACHE_PREFIX=acme_laravel:", res.env_snippet)
+        acl_line = mock_exec.call_args_list[1].kwargs["env"]["STRATUM_ACL_LINE"]
+        self.assertIn("~acme_laravel:* &acme_laravel:*", acl_line)
+        self.assertIn("-@dangerous -acl -config", acl_line)
+        self.assertNotIn("VkSecret_123", " ".join(mock_exec.call_args_list[1].args[1]))
+
+        # idempotent existing user
+        mock_exec.side_effect = [(0, "YES\n", "")]
+        res_idemp = vk.provision("acme", "laravel", rotate_password=False)
+        self.assertEqual(res_idemp.status, "already_exists")
+        self.assertEqual(res_idemp.password, "")
+
+        # rotate password
+        mock_exec.side_effect = [(0, "YES\n", ""), (0, "OK\n", "")]
+        res_rot = vk.rotate_password("acme", "laravel", password="VkNew_456")
+        self.assertEqual(res_rot.status, "rotated")
+        self.assertEqual(res_rot.password, "VkNew_456")
+
+        # drop user
+        mock_exec.side_effect = [(0, "OK\n", "")]
+        res_drop = vk.drop("acme", "laravel", dry_run=False)
+        self.assertEqual(res_drop["status"], "dropped")
+
+        with self.assertRaises(ProvisioningError):
+            vk.backup("acme", "laravel", None)
 
 
 if __name__ == "__main__":

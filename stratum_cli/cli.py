@@ -1,6 +1,6 @@
 """
-Stratum CLI - Main Application Dispatcher & CLI Router (Dynamic Architecture)
-=============================================================================
+Stratum CLI - Main Application Dispatcher & CLI Router
+====================================================
 """
 
 import argparse
@@ -21,13 +21,14 @@ from .commands.route_cmd import (
     list_routes,
     reload_routes,
     remove_route,
-    unique_org_route,
 )
 from .commands.secret_cmd import generate_secrets_command
 from .commands.status import show_platform_status
 from .core.config import set_override_core_path
 from .core.exceptions import StratumError
 from .core.i18n import get_language, set_language, t
+
+ENGINE_CHOICES = ["mongo", "mongodb", "postgres", "postgresql", "valkey"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,7 +71,6 @@ def build_parser() -> argparse.ArgumentParser:
     org_create.add_argument("org", help=t("arg_org"))
     org_create.add_argument("--org-dir", default=None, help=t("arg_org_dir"))
     org_create.add_argument("--valkey-password", default=None, help=t("arg_valkey_password"))
-    org_create.add_argument("--tunnel-subnet", default=None, help=t("arg_tunnel_subnet"))
     org_create.add_argument("--dry-run", action="store_true", help=t("arg_dry_run"))
 
     org_delete = org_sub.add_parser("delete", help=t("cmd_org_delete"))
@@ -80,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     org_delete.add_argument("-y", "--yes", action="store_true", help=t("arg_yes"))
 
     # =========================================================================
-    # 2. DATABASE COMMANDS ('stratum db ...')
+    # 2. DATABASE & VALKEY ACL COMMANDS ('stratum db ...')
     # =========================================================================
     db_parser = subparsers.add_parser("db", help=t("cmd_db"))
     db_sub = db_parser.add_subparsers(dest="db_command")
@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     create_parser.add_argument(
         "-e", "--engine",
         default="mongo",
-        choices=["mongo", "mongodb", "postgres", "postgresql"],
+        choices=ENGINE_CHOICES,
         help=t("arg_engine"),
     )
     create_parser.add_argument("-p", "--password", default=None, help=t("arg_password"))
@@ -106,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     drop_parser.add_argument(
         "-e", "--engine",
         default="mongo",
-        choices=["mongo", "mongodb", "postgres", "postgresql"],
+        choices=ENGINE_CHOICES,
         help=t("arg_engine"),
     )
     drop_parser.add_argument("--dry-run", action="store_true", help=t("arg_dry_run"))
@@ -118,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     rot_parser.add_argument(
         "-e", "--engine",
         default="mongo",
-        choices=["mongo", "mongodb", "postgres", "postgresql"],
+        choices=ENGINE_CHOICES,
         help=t("arg_engine"),
     )
     rot_parser.add_argument("--password-stdin", action="store_true", help=t("arg_password_stdin"))
@@ -159,12 +159,6 @@ def build_parser() -> argparse.ArgumentParser:
     r_rel.add_argument("org", help=t("arg_org"))
     r_rel.add_argument("--org-dir", help=t("arg_org_dir"))
 
-    r_uo = route_sub.add_parser("unique-org", help=t("cmd_route_unique_org"))
-    r_uo.add_argument("project", help=t("arg_project"))
-    r_uo.add_argument("--port", type=int, default=80, help=t("arg_unique_port"))
-    r_uo.add_argument("-d", "--domain", default=None, help=t("arg_domain"))
-    r_uo.add_argument("--check", action="store_true", help=t("arg_unique_check"))
-
     # =========================================================================
     # 4. BACKUP COMMANDS ('stratum backup ...')
     # =========================================================================
@@ -200,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("status", help=t("cmd_status"))
     doc_parser = subparsers.add_parser("doctor", help=t("cmd_doctor"))
     doc_parser.add_argument("--live-probes", action="store_true", help=t("arg_live_probes"))
+    doc_parser.add_argument("--reconcile", action="store_true", help=t("arg_reconcile"))
 
     # =========================================================================
     # 7. CRYPTOGRAPHIC SECRETS & PASSWORDS ('stratum secret')
@@ -248,7 +243,6 @@ def main():
                     org=args.org,
                     org_dir=args.org_dir,
                     valkey_password=args.valkey_password,
-                    tunnel_subnet=args.tunnel_subnet,
                     dry_run=args.dry_run,
                 )
             elif args.org_command == "delete":
@@ -318,13 +312,6 @@ def main():
                 )
             elif args.route_command == "reload":
                 reload_routes(org=args.org, org_dir=args.org_dir)
-            elif args.route_command == "unique-org":
-                unique_org_route(
-                    project=args.project,
-                    port=args.port,
-                    domain=args.domain,
-                    check=args.check,
-                )
             else:
                 parser.parse_args(["route", "--help"])
         elif args.command == "backup":
@@ -341,7 +328,7 @@ def main():
         elif args.command == "status":
             show_platform_status()
         elif args.command == "doctor":
-            run_diagnostics(live_probes=args.live_probes)
+            run_diagnostics(live_probes=args.live_probes, reconcile=args.reconcile)
         elif args.command == "secret":
             effective_offline = True if (args.offline or not getattr(args, "atmospheric", False)) else False
             generate_secrets_command(

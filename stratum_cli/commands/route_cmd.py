@@ -1,20 +1,18 @@
 """
-Stratum CLI - Organization Ingress Route & Unique-Org Gatekeeper Controller
-===========================================================================
+Stratum CLI - Organization Ingress Route Controller
+===================================================
 
 Manages declarative Layer 7 Nginx virtual hosts (`stratum-org/nginx/conf.d/*.conf`)
-with atomic `nginx -t` validation + rollback + `nginx -s reload`, Nextcloud
-`notify_push` (`/push`) WebSocket routing, and `unique-org` gatekeeper header
-validation (`X-Stratum-Upstream: app-<project>`, `X-Stratum-Port`).
+binding HTTP strictly via `/tmp/stratum_http_listen.conf` (`${ROUTER_DMZ_IP}:80`),
+with atomic `nginx -t` validation + rollback + `nginx -s reload` and Nextcloud
+`notify_push` (`/push`) WebSocket subroute support.
 """
 
-import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional, Tuple
 
 from ..core.config import (
     resolve_org_dir,
@@ -23,11 +21,9 @@ from ..core.config import (
     validate_domain,
     validate_slug,
     validate_target,
-    validate_unique_org_port,
-    validate_unique_org_upstream,
 )
-from ..core.docker import exec_in_container, is_container_running, is_docker_available
-from ..core.exceptions import ConfigurationError, StratumError, TenantValidationError
+from ..core.docker import exec_in_container, is_container_running
+from ..core.exceptions import ConfigurationError, TenantValidationError
 from ..core.i18n import t
 
 
@@ -50,10 +46,8 @@ def _generate_nginx_vhost_config(
     """
     Renders a hardened, production-ready Nginx server block configuration.
 
-    Dynamic Upstream Resolution:
-      By assigning the upstream target to an Nginx variable with the Docker embedded DNS
-      resolver (127.0.0.11 valid=10s ipv6=off), Nginx boots cleanly and remains operational
-      even when target workload containers are temporarily stopped or redeploying.
+    Includes `/tmp/stratum_http_listen.conf` (generated on container start to
+    bind solely to `${ROUTER_DMZ_IP}:80`, keeping `org_internal` unexposed on :80).
     """
     clean_org_upper = org.strip().upper()
     clean_service = service.strip().lower()
@@ -72,7 +66,7 @@ def _generate_nginx_vhost_config(
     acl_block = ""
     if ingress_subnet:
         acl_block = f"""
-    # Ingress Subnet Restriction (CON-01: allow only tenant ingress bridge)
+    # Optional Explicit Source CIDR Override
     allow {ingress_subnet};
     deny all;
 """
@@ -112,7 +106,7 @@ def _generate_nginx_vhost_config(
 # ============================================================================
 
 server {{
-    listen 80;
+    include /tmp/stratum_http_listen.conf;
     server_name {domain};
 {acl_block}
     # Upstream Target (dynamically resolved via Docker DNS inherited from http context)
@@ -452,111 +446,3 @@ def reload_routes(org: str, org_dir: Optional[str] = None) -> None:
         print(f"[-] [FAIL] Nginx reload error:\n    {msg}", file=sys.stderr)
         sys.exit(1)
     print("=" * 80)
-
-
-def _discover_stratum_applications_aliases() -> Tuple[bool, Set[str]]:
-    """Inspects `stratum_applications` network and returns (network_exists, set_of_aliases)."""
-    if not is_docker_available():
-        return False, set()
-    res = subprocess.run(
-        ["docker", "network", "inspect", "stratum_applications"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode != 0 or not res.stdout.strip():
-        return False, set()
-    try:
-        data = json.loads(res.stdout)
-        net_obj = data[0] if isinstance(data, list) and data else data
-        containers = net_obj.get("Containers", {}) or {}
-        aliases: Set[str] = set()
-        for cid, cinfo in containers.items():
-            cname = str(cinfo.get("Name", "")).strip()
-            if cname:
-                aliases.add(cname)
-            insp = subprocess.run(
-                ["docker", "inspect", cid],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if insp.returncode == 0 and insp.stdout.strip():
-                cdata = json.loads(insp.stdout)
-                cobj = cdata[0] if isinstance(cdata, list) and cdata else cdata
-                nets = (cobj.get("NetworkSettings", {}) or {}).get("Networks", {}) or {}
-                app_net = nets.get("stratum_applications", {}) or {}
-                for alias in app_net.get("Aliases") or []:
-                    aliases.add(str(alias).strip())
-        return True, aliases
-    except Exception:
-        return True, set()
-
-
-def unique_org_route(
-    project: str,
-    port: int = 80,
-    domain: Optional[str] = None,
-    check: bool = False,
-) -> Dict[str, str]:
-    """
-    Validates `unique-org` gatekeeper upstream (`app-<project>`) and port allowlist,
-    optionally checks registration in `stratum_applications`, and prints the exact
-    Nginx Proxy Manager (NPM) Custom Nginx Configuration snippet.
-    """
-    try:
-        clean_project = validate_slug(project, "project")
-        upstream = validate_unique_org_upstream(f"app-{clean_project}")
-        valid_port = validate_unique_org_port(port)
-        clean_domain = validate_domain(domain) if domain else None
-    except StratumError as err:
-        print(f"[-] Error: {err.message}", file=sys.stderr)
-        sys.exit(err.exit_code)
-
-    alias_status = "not_checked"
-    if check:
-        net_exists, aliases = _discover_stratum_applications_aliases()
-        if not net_exists:
-            print(
-                "[-] [FAIL] Network 'stratum_applications' is not active or Docker is unavailable.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        if upstream not in aliases:
-            print(
-                f"[-] [FAIL] Upstream alias '{upstream}' was NOT found on 'stratum_applications'. "
-                f"Active aliases: {sorted(aliases)}",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        alias_status = "verified"
-
-    snippet = (
-        f'proxy_set_header X-Stratum-Upstream "{upstream}";\n'
-        f'proxy_set_header X-Stratum-Port "{valid_port}";'
-    )
-
-    print("=" * 80)
-    print(" STRATUM UNIQUE-ORG GATEKEEPER ROUTE CONFIGURATION (NPM)")
-    print("=" * 80)
-    if clean_domain:
-        print(f"  Domain Name ........ : {clean_domain}")
-    print("  Forward Hostname ... : stratum-apps-gatekeeper")
-    print("  Forward Port ....... : 8080")
-    print(f"  Upstream Alias ..... : {upstream}")
-    print(f"  Upstream Port ...... : {valid_port}")
-    if check:
-        print(f"  Network Alias Check  : [PASS] '{upstream}' verified on stratum_applications")
-    print("-" * 80)
-    print("  Paste into NPM -> Proxy Host -> Advanced -> Custom Nginx Configuration:")
-    print("")
-    print(snippet)
-    print("=" * 80)
-
-    return {
-        "upstream": upstream,
-        "port": str(valid_port),
-        "domain": clean_domain or "",
-        "alias_status": alias_status,
-        "snippet": snippet,
-    }
