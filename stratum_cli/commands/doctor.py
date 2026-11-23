@@ -234,7 +234,9 @@ def detect_profile_conflicts(
             conflicts.append(
                 f"Retired legacy profile(s) {retired_found} configured in {source_label} (use delegated/isolated/test)."
             )
-        active_modes = [m for m in EXCLUSIVE_MODES if m in pset]
+        active_modes = [
+            m for m in EXCLUSIVE_MODES if m in pset or f"{m}-worker" in pset
+        ]
         if len(active_modes) > 1:
             conflicts.append(
                 f"Incompatible COMPOSE_PROFILES {active_modes} in {source_label} (choose one of delegated/isolated/test)."
