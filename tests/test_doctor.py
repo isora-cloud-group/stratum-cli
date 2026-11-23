@@ -88,8 +88,20 @@ class TestDoctorDiagnostics(unittest.TestCase):
         self.assertTrue(detect_profile_conflicts({".env": ["delegated", "isolated"]}, []))
         self.assertTrue(detect_profile_conflicts({".env": ["isolated", "test"]}, []))
 
-        # Valid single mode + worker/outbound allowed
+        # Valid single mode + worker/mode-worker/outbound allowed
         self.assertEqual(detect_profile_conflicts({".env": ["delegated", "worker", "outbound"]}, []), [])
+        self.assertEqual(detect_profile_conflicts({".env": ["delegated", "delegated-worker", "outbound"]}, []), [])
+        self.assertTrue(detect_profile_conflicts({".env": ["delegated", "isolated-worker"]}, []))
+        self.assertEqual(
+            detect_profile_conflicts(
+                {".env": ["test", "test-worker"]},
+                [
+                    {"Name": "/app-test", "Config": {"Labels": {"com.docker.compose.project": "stratum-laravel", "stratum.mode": "test"}}},
+                    {"Name": "/worker-dedicated", "Config": {"Labels": {"com.docker.compose.project": "stratum-laravel", "stratum.role": "worker"}}},
+                ],
+            ),
+            [],
+        )
 
         # Different projects using different modes -> VALID
         c_diff = [
