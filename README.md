@@ -132,10 +132,10 @@ stratum secret -l 32 -n 1 -q
 
 ## 7. Author & Ownership
 
-* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT)
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT) *(architect and designer; not the code creator)*
 * **Commercial Brand & Distributor:** Isora Cloud Group
 * **Profiles & Social:** [GitHub: @sandra-puerto](https://github.com/sandra-puerto) · [LinkedIn: Sandra Gabriela Puerto Torres](https://www.linkedin.com/in/sandra-puerto/) · [sandrapuerto.com](https://sandrapuerto.com)
-* **AI Implementation & Engineering:** Google Antigravity AI · DeepSeek
+* **Code Generation & AI Engineering:** Google Antigravity AI · DeepSeek *(initial v1 code generation)*
 * **Contacts:** [contact@isora.com.co](mailto:contact@isora.com.co) · [security@isora.com.co](mailto:security@isora.com.co) · [legal@isora.com.co](mailto:legal@isora.com.co)
 
 ---
