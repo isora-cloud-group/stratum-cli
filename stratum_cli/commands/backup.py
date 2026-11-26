@@ -15,7 +15,7 @@ In multi-tenant data tier architecture, tenant backups must be completely isolat
 Junior Study Note:
   Never run platform-wide database dumps (e.g. pg_dumpall or unauthenticated mongodump)
   for tenant-level operations. Granular tenant dumps prevent noisy-neighbor locking
-  and ensure compliant data segregation under GDPR / HIPAA data-retention rules.
+  and support per-tenant data segregation aligned with GDPR / HIPAA retention practices.
 """
 
 import sys
