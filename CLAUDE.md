@@ -27,7 +27,7 @@ docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=
 ```
 
 ## Attribution & Legal
-- **Author & Copyright:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group
-- **AI Engineering:** Google Antigravity AI & DeepSeek
+- **Architect, Designer & Project Owner:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group *(architect and designer; not the code creator)*
+- **Code Generation & AI Engineering:** Google Antigravity AI · DeepSeek *(initial v1 code generation)*
 - **License:** Apache License, Version 2.0 (Apache-2.0)
 - **Version:** 3.1.0

@@ -6,7 +6,7 @@
 
 **Plataforma:** Stratum Orchestration Engine  
 **Versión de CLI:** 3.1.0  
-**Arquitecta / Autora:** Sandra Gabriela Puerto Torres (SGPT) · **Distribuidor:** Isora Cloud Group  
+**Arquitecta y Diseñadora:** Sandra Gabriela Puerto Torres (SGPT) *(no creadora del código; código generado por Google Antigravity AI y DeepSeek v1)* · **Distribuidor:** Isora Cloud Group  
 **Sitio Web:** [https://sandrapuerto.com](https://sandrapuerto.com) · [https://stratum.isora.com.co](https://stratum.isora.com.co)
 
 ---

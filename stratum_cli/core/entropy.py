@@ -20,7 +20,7 @@ Security Audit Principles (Kerckhoffs's Principle & NIST SP 800-90B):
    there are over 1.25 billion unique atmospheric sampling points across continents and oceans.
    No two executions ever query the same location.
 3. Defense-in-Depth Multi-Layered Entropy:
-   - Layer 1: OS Kernel CSPRNG (`os.urandom(64)`) - guaranteed 256+ bits of cryptographic security.
+   - Layer 1: OS Kernel CSPRNG (`os.urandom(64)`) - 512 bits (64 bytes) drawn from the operating system CSPRNG.
    - Layer 2: Micro-architectural CPU Hardware Jitter - nanosecond delta timing across instruction cache lines.
    - Layer 3: ASLR Heap Memory Offsets - runtime virtual memory address randomization.
    - Layer 4: Dynamic Planetary Atmospheric Chaos - live barometric pressure, surface temperature,
@@ -254,7 +254,7 @@ def harvest_real_entropy(offline_mode: bool = True) -> Tuple[bytes, Dict[str, An
         "total_raw_entropy_bytes": 0,
     }
 
-    # 1. Kernel CSPRNG (OS Level - guaranteed 256+ bits of cryptographic unpredictability)
+    # 1. Kernel CSPRNG (OS Level - 64 bytes / 512 bits from os.urandom)
     kernel_seed = os.urandom(64)
     hmac_key = os.urandom(32)
 
