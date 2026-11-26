@@ -32,4 +32,4 @@ Stratum-CLI automates provisioning and audits without guaranteeing immunity agai
 
 ## 3. Reporting a Vulnerability
 
-Send reports privately to **security@isora.com.co** (never public GitHub issues), acknowledged within 48 hours.
+Send reports privately to **security@isora.com.co** (never public GitHub issues); reports are reviewed on a voluntary, best-effort basis (community open-source project; no commercial SLA).

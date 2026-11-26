@@ -1,39 +1,25 @@
 """
-Stratum CLI - Dynamic Continuous Planetary & Physical Entropy Harvester
-========================================================================
+Stratum CLI - Multi-Source CSPRNG & HMAC-SHA512 Secret Generator
+================================================================
 
-Educational & Cryptographic Architecture:
-------------------------------------------
-In classical cryptography, true random number generators (TRNGs) rely on physical
-phenomena that are inherently chaotic and nondeterministic (thermal noise, radioactive
-decay, atmospheric turbulence, quantum fluctuations).
+Cryptographic Design Overview:
+------------------------------
+Generates high-entropy secrets primarily from the operating system kernel CSPRNG
+(`os.urandom(64)`) and mixes auxiliary runtime measurements through an HMAC-SHA512
+extractor (`offline` by default; optional `--atmospheric` external mixing):
 
-Security Audit Principles (Kerckhoffs's Principle & NIST SP 800-90B):
----------------------------------------------------------------------
-1. Zero Hardcoded Coordinates / No Static Obscurity:
-   Rather than picking from a predictable, static list of cities (which would introduce
-   fingerprinting risks in egress firewalls and narrow the secondary entropy pool),
-   Stratum samples dynamic, continuous spherical coordinates across all 510 million km²
-   of the Earth's surface via kernel CSPRNG (`secrets.SystemRandom().uniform`).
-2. Astronomical Coordinate Dimensionality:
-   With high-precision decimal coordinates (latitudes [-55.0 to +70.0], longitudes [-180.0 to +180.0]),
-   there are over 1.25 billion unique atmospheric sampling points across continents and oceans.
-   No two executions ever query the same location.
-3. Defense-in-Depth Multi-Layered Entropy:
-   - Layer 1: OS Kernel CSPRNG (`os.urandom(64)`) - 512 bits (64 bytes) drawn from the operating system CSPRNG.
-   - Layer 2: Micro-architectural CPU Hardware Jitter - nanosecond delta timing across instruction cache lines.
-   - Layer 3: ASLR Heap Memory Offsets - runtime virtual memory address randomization.
-   - Layer 4: Dynamic Planetary Atmospheric Chaos - live barometric pressure, surface temperature,
-     wind dynamics, and humidity sampled from continuous global coordinates.
-   - Layer 5: Network Transit Jitter - nanosecond packet roundtrip propagation variations.
-4. Cryptographic Sponge:
-   All physical and environmental measurements are compressed via an HMAC-SHA512 sponge
-   keyed with fresh OS kernel entropy. Mathematically:
-   - Even if an adversary observes the network or compromises all weather models, the secret
-     is 100% protected by the OS kernel CSPRNG.
-   - Even if the OS CSPRNG suffered from boot-time state predictability, the continuous
-     atmospheric chaos and CPU jitter inject true physical unpredictability.
-   - If offline, network calls fail gracefully with zero latency penalty, falling back to local physics.
+1. Primary Entropy Source (OS Kernel CSPRNG):
+   - Layer 1: `os.urandom(64)` (512 bits / 64 bytes drawn directly from the OS kernel CSPRNG).
+2. Auxiliary Runtime & Environmental Inputs (Mixed via HMAC-SHA512):
+   - Layer 2: CPU execution timing deltas (`time.perf_counter_ns()` across 1,000 iterations).
+   - Layer 3: Process virtual memory address offsets (`id(object())`).
+   - Layer 4 (Optional, `--atmospheric` only): Meteorological measurements from random
+     global coordinates (`api.open-meteo.com`, CC BY 4.0, non-commercial use) and HTTP roundtrip latency.
+3. Offline-by-Default Resilience:
+   - By default (`stratum secret`), external network calls are disabled and generation
+     relies strictly on local OS kernel CSPRNG and runtime jitter with zero network latency.
+   - Because all auxiliary inputs are mixed via `HMAC-SHA512` keyed with fresh `os.urandom(32)`
+     bytes, auxiliary inputs never weaken the cryptographic strength of the OS kernel CSPRNG.
 """
 
 import concurrent.futures
