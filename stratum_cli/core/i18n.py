@@ -167,8 +167,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "es": {
         # General & CLI
         "cli_desc": "Stratum CLI - Orquestador de Persistencia y Ciclo de Vida Multi-Inquilino",
-        "cli_epilog": "----------------------------------------------------------------------------\n  Arquitectura Soberana Stratum | Aislamiento por Diseño\n  Autora: Sandra Gabriela Puerto Torres (SGPT) | Isora Cloud Group\n  https://github.com/sandra-puerto | https://www.linkedin.com/in/sandra-puerto/\n----------------------------------------------------------------------------",
-        "platform_footer": "----------------------------------------------------------------------------\n  Arquitectura Soberana Stratum | Aislamiento por Diseño\n  Autora: Sandra Gabriela Puerto Torres (SGPT) | Isora Cloud Group\n  https://github.com/sandra-puerto | https://www.linkedin.com/in/sandra-puerto/\n----------------------------------------------------------------------------",
+        "cli_epilog": "----------------------------------------------------------------------------\n  Arquitectura Soberana Stratum | Aislamiento por Diseño\n  Arquitecta y Diseñadora: Sandra Gabriela Puerto Torres (SGPT) | Isora Cloud Group\n  https://github.com/sandra-puerto | https://www.linkedin.com/in/sandra-puerto/\n----------------------------------------------------------------------------",
+        "platform_footer": "----------------------------------------------------------------------------\n  Arquitectura Soberana Stratum | Aislamiento por Diseño\n  Arquitecta y Diseñadora: Sandra Gabriela Puerto Torres (SGPT) | Isora Cloud Group\n  https://github.com/sandra-puerto | https://www.linkedin.com/in/sandra-puerto/\n----------------------------------------------------------------------------",
         "lang_help": "Cambiar idioma de la terminal (en, es)",
         "arg_core_path": "Sobrescribir ruta al repositorio Stratum-Core",
 

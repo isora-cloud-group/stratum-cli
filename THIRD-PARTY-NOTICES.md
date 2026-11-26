@@ -18,6 +18,7 @@
 | **`cloudflare/cloudflared:2026.2.0`** | Per-org Zero Trust Tunnel agent (`stratum-org/tunnel/`) | **Apache-2.0** | Subject to Cloudflare Zero Trust Service Terms. |
 | **`nextcloud:31-apache`** | Collaborative storage workload (`--profile isolated`/`test`) | **AGPL-3.0** | **[LEGAL-REVIEW-REQUIRED — MEDIUM/HIGH]:** Network interaction users receive source rights if modified. |
 | **`sharelatex/sharelatex:5.5.0`** | Collaborative LaTeX workload (`--profile isolated`/`test`) | **AGPL-3.0** | **[LEGAL-REVIEW-REQUIRED — MEDIUM/HIGH]:** Same AGPL-3.0 obligations apply to modified managed deployments. |
+| **Open-Meteo API (`https://open-meteo.com/`)** | Optional atmospheric entropy source (`stratum secret --atmospheric`; offline by default) | **CC BY 4.0** *(Non-Commercial API Terms)* | Weather data by Open-Meteo.com; default `stratum secret` runs 100% offline. |
 
 ---
 
